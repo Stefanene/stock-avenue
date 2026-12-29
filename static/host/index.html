@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stock Avenue: Host</title>
+<style>
+  * { box-sizing: border-box; }
+  .hidden { display: none !important; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: radial-gradient(circle at 60% 40%, #1d2d50, #0b132b 70%);
+         color: #fff; display: flex; height: 100vh; overflow: hidden; }
+  #side { position: relative; z-index: 2; width: 320px; flex: none; padding: 20px; background: #0b132bcc; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
+  #code { font-size: 56px; font-weight: 800; letter-spacing: 8px; line-height: 1; }
+  .label { font-size: 12px; text-transform: uppercase; letter-spacing: 2px; opacity: .6; }
+  button { font-size: 20px; padding: 12px; border: 0; border-radius: 8px; background: #fca311; cursor: pointer; font-weight: 700; }
+  #status { min-height: 1.4em; color: #fca311; font-weight: 600; }
+
+  .card { background: #1c2541; border-radius: 10px; padding: 10px 12px; border-left: 8px solid var(--c); transition: transform .2s; }
+  .card.turn { outline: 3px solid var(--c); transform: scale(1.03); box-shadow: 0 0 24px color-mix(in srgb, var(--c) 50%, transparent); }
+  .card.off { opacity: .4; }
+  .card .row { display: flex; align-items: center; gap: 8px; }
+  .card .lv { margin-left: auto; background: var(--c); color: #000; font-weight: 800; font-size: 12px; padding: 2px 8px; border-radius: 99px; }
+  .card .suits { font-size: 18px; letter-spacing: 4px; margin: 4px 0; }
+  .card .suits span { opacity: .2; }
+  .card .suits span.on { opacity: 1; color: #ffd166; text-shadow: 0 0 8px #ffd16699; }
+  .card .money { font-size: 13px; opacity: .85; }
+  .bar { height: 6px; background: #0b132b; border-radius: 3px; margin-top: 6px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--c); transition: width .6s; }
+
+  .tick { display: flex; align-items: center; gap: 8px; font-size: 14px; padding: 3px 6px; border-radius: 6px; }
+  .tick .sw { width: 12px; height: 12px; border-radius: 3px; }
+  .tick b { margin-left: auto; }
+  .tick .chg { width: 36px; text-align: right; font-size: 12px; }
+  .up { color: #80ed99; } .down { color: #ff6b6b; }
+  .tick.flash { animation: flash 1s; }
+  @keyframes flash { from { background: #ffffff33; } }
+
+  /* 3D tilt: the board svg is drawn flat, then leaned back like a table seen at 45°. It's oversized so the
+     tilted (shorter, trapezoid) shape still fills the stage; the follow camera keeps working via viewBox. */
+  :root { --tilt: 45deg; }
+  #stage { position: relative; flex: 1; min-width: 0; overflow: hidden; perspective: 1600px; perspective-origin: 50% 40%; }
+  #board { position: absolute; left: -15%; width: 130%; top: -30%; height: 160%; transform: rotateX(var(--tilt)); }
+  .tile .side { stroke: none; }
+  .edge { stroke: #5c677d; stroke-width: 14; stroke-linecap: round; }
+  .tile rect.base { fill: #e5e5e5; stroke: #8d99ae; stroke-width: 6; transition: fill .4s; }
+  .tile.shop rect.base { fill: #fff; stroke-width: 14; }
+  .tile.bank rect.base { fill: #fca311; }
+  .tile.suit rect.base { fill: #cdeafe; }
+  .tile.chance rect.base { fill: #ffc8dd; }
+  .tile.arcade rect.base { fill: #b8f2e6; }
+  .tile.roll_again rect.base { fill: #caffbf; }
+  .tile text { fill: #000; font-weight: 800; text-anchor: middle; dominant-baseline: central; }
+  .tile .badge circle { fill: #0b132b; stroke-width: 5; }
+  .tile .badge text { fill: #fff; }
+  .tile.trail rect.base { fill: #fff3b0; }
+  .tile.option rect.base { stroke: #fff; animation: pulse .7s infinite alternate; }
+  @keyframes pulse { to { stroke: #fca311; } }
+  .inner { transform-box: fill-box; transform-origin: center; }
+  .tile.pop .inner { animation: pop .7s cubic-bezier(.3, 1.8, .5, 1); }
+  @keyframes pop { 0% { transform: scale(1); } 30% { transform: scale(1.35) rotate(-6deg); } 100% { transform: scale(1); } }
+  .tile.shake .inner { animation: shake .5s; }
+  @keyframes shake { 25% { transform: translateX(-8px); } 50% { transform: translateX(8px); } 75% { transform: translateX(-5px); } }
+
+  .token { stroke: #000; stroke-width: 4; transition: transform .2s ease-out; }
+  .token.active { stroke: #fff; stroke-width: 7; animation: glow 1s infinite alternate; }
+  @keyframes glow { to { stroke-width: 12; } }
+  .float { font-weight: 900; paint-order: stroke; stroke: #000; stroke-width: 8px; }
+
+  /* dice + banners */
+  #overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+             gap: 24px; pointer-events: none; background: #0008; opacity: 0; transition: opacity .2s; }
+  #overlay.show { opacity: 1; }
+  #die { width: 170px; height: 170px; background: #fff; border-radius: 28px; padding: 22px; display: grid; gap: 8px;
+         grid-template: repeat(3, 1fr) / repeat(3, 1fr); box-shadow: 0 12px 0 #c9c9c9, 0 20px 50px #000a; border: 6px solid var(--c, #fff); }
+  #die i { border-radius: 50%; background: #14213d; visibility: hidden; }
+  #die i.on { visibility: visible; }
+  #die.tumble { animation: tumble .32s linear infinite; }
+  @keyframes tumble { 0% { transform: rotate(0) translateY(0); } 50% { transform: rotate(180deg) translateY(-30px) scale(.9); }
+                      100% { transform: rotate(360deg) translateY(0); } }
+  #die.land { animation: land .5s cubic-bezier(.3, 1.8, .5, 1); }
+  @keyframes land { from { transform: scale(1.5); } to { transform: scale(1); } }
+  #banner { font-size: 44px; font-weight: 900; padding: 14px 36px; border-radius: 99px; background: var(--c, #fca311); color: #000;
+            box-shadow: 0 10px 40px #000a; visibility: hidden; }
+  #banner.show { visibility: visible; animation: land .5s cubic-bezier(.3, 1.8, .5, 1); }
+  #banner big { font-size: 64px; vertical-align: -6px; margin-left: 8px; }
+
+  #toasts { position: fixed; top: 18px; left: calc(50% + 160px); transform: translateX(-50%); display: flex; flex-direction: column;
+            align-items: center; gap: 8px; pointer-events: none; }
+  .toast { background: #fff; color: #000; padding: 10px 22px; border-radius: 99px; font-size: 22px; font-weight: 600;
+           border-left: 10px solid var(--c, #fca311); box-shadow: 0 6px 20px #0008; animation: toast-in .35s cubic-bezier(.3, 1.6, .5, 1); }
+  .toast.out { opacity: 0; transform: translateY(-10px); transition: all .4s; }
+  @keyframes toast-in { from { transform: translateY(-30px) scale(.8); opacity: 0; } }
+  /* center popup mirroring the active player's menu */
+  #modal { position: fixed; top: 0; bottom: 0; left: 320px; right: 0; display: flex; align-items: center; justify-content: center;
+           pointer-events: none; }
+  #modal .mcard { width: min(520px, 80%); background: #fff; color: #14213d; border-radius: 22px; padding: 22px 26px;
+                  border-top: 14px solid var(--mc); box-shadow: 0 20px 60px #000c; animation: pop-in .35s cubic-bezier(.3, 1.6, .5, 1); }
+  @keyframes pop-in { from { transform: scale(.7); opacity: 0; } }
+  #modal .who { font-size: 14px; text-transform: uppercase; letter-spacing: 2px; color: var(--mc); font-weight: 800; }
+  #modal h2 { margin: 2px 0 10px; font-size: 30px; }
+  #modal .rows div { display: flex; justify-content: space-between; padding: 6px 10px; border-radius: 8px; font-size: 19px; }
+  #modal .rows div.total { border-top: 2px solid #14213d22; font-weight: 800; margin-top: 4px; }
+  #modal .sub { opacity: .65; font-size: 16px; }
+  #modal .card { background: #ffe8a3; border-radius: 14px; padding: 20px; font-size: 24px; font-weight: 700; animation: flip .5s; }
+  @keyframes flip { from { transform: rotateY(90deg); } }
+  #modal .reels { font-size: 80px; text-align: center; letter-spacing: 14px; }
+  #modal .prize { font-size: 28px; font-weight: 900; text-align: center; }
+  #modal .vgrid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; }
+  #modal .vgrid i { aspect-ratio: 1; border-radius: 6px; background: #d7dce5; }
+  #mini { position: fixed; left: 340px; bottom: 20px; width: 270px; padding: 10px; background: #0b132bdd;
+          border: 2px solid #5c677d; border-radius: 14px; box-shadow: 0 8px 30px #0008; pointer-events: none; }
+  #mini svg { display: block; width: 100%; height: auto; }
+  #mini .mm-sym { font-weight: 800; text-anchor: middle; dominant-baseline: central; fill: #000; }
+  /* gold coin standing in for "G" */
+  /* sizes are in the coin's own em (0.8 × the number's): 1.5em ≈ 1.2× the number's font size */
+  .g { display: inline-flex; align-items: center; justify-content: center; width: 1.5em; height: 1.5em; margin-left: .15em;
+       border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ffe27a, #f4b400 55%, #c98a00); color: #000;
+       font: normal 900 .8em/1 system-ui, sans-serif; box-shadow: inset 0 -1px 0 #9a6700;
+       text-shadow: 1px 0 #fff, -1px 0 #fff, 0 1px #fff, 0 -1px #fff, 1px 1px #fff, -1px -1px #fff, 1px -1px #fff, -1px 1px #fff;
+       vertical-align: .1em; }  /* inline-flex aligns by the G's baseline; this nudge centers the coin on the digits */
+  #mute { font-size: 14px; padding: 6px 10px; background: #1c2541; color: #fff; }
+  .confetti { position: fixed; top: -20px; width: 12px; height: 18px; animation: fall linear forwards; }
+  @keyframes fall { to { transform: translateY(110vh) rotate(720deg); } }
+</style>
+</head>
+<body>
+<div id="side">
+  <div><div class="label">Join at <b id="url"></b></div><div id="code">····</div></div>
+  <div id="players"></div>
+  <div id="status"></div>
+  <button id="start">Start game</button>
+  <div><div class="label">Stock market</div><div id="ticker"></div></div>
+  <button id="mute">🔊 Sound on</button>
+</div>
+<div id="stage"><svg id="board"></svg></div>
+<div id="mini" class="hidden"><svg id="minimap"></svg></div>
+<div id="modal" class="hidden"><div class="mcard"></div></div>
+<div id="overlay"><div id="die"></div><div id="banner"></div></div>
+<div id="toasts"></div>
+<script>
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg", S = 1000;  // normalized coords → SVG units
+const SUITS = { spade: "♠", heart: "♥", diamond: "♦", club: "♣" };
+const ICONS = { bank: "BANK", chance: "?", arcade: "★", roll_again: "🎲" };
+const REEL = { seven: "7️⃣", coin: "🪙", star: "⭐", chart: "📈" };
+const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+$("url").textContent = location.host + "/play";
+$("die").innerHTML = "<i></i>".repeat(9);
+const ws = new WebSocket((location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/ws");
+const sendEvt = (event, payload = {}) => ws.send(JSON.stringify({ event, payload }));
+ws.onopen = () => sendEvt("CREATE_ROOM");
+ws.onclose = () => toast("Disconnected from server. Reload to start a new room.");
+$("start").onclick = () => { audio(); sendEvt("START_GAME"); };  // the click also unlocks browser audio
+
+const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+// "123G" -> 123 + a gold coin. Run on already-escaped HTML.
+const coinify = html => String(html).replace(/(\d)G(?![A-Za-z])/g, '$1<i class="g">G</i>');
+
+const ZOOM_TILES = 8;  // how many tiles across the follow camera shows (before the tilt)
+let fullView, view, camAnim, spacing = 0;
+let tileSize = 0, state = null, prevPrices = {}, priceMoves = {}, overlayTimer, pendingFx = [], slotsUntil = 0, lastPos = {};
+
+// --- sound: synthesized with WebAudio, no asset files ---
+let actx = null, muted = false;
+function audio() { actx ??= new AudioContext(); actx.resume(); return actx; }
+document.addEventListener("pointerdown", audio);
+$("mute").onclick = () => { muted = !muted; $("mute").textContent = muted ? "🔇 Sound off" : "🔊 Sound on"; };
+function tone(freq, at, dur, type = "sine", vol = .15) {
+  const a = actx, o = a.createOscillator(), g = a.createGain(), t = a.currentTime + at;
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + dur);
+  o.connect(g).connect(a.destination); o.start(t); o.stop(t + dur);
+}
+function noise(at, dur, vol = .2) {
+  const a = actx, buf = a.createBuffer(1, a.sampleRate * dur, a.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const src = a.createBufferSource(), g = a.createGain(), t = a.currentTime + at;
+  src.buffer = buf; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + dur);
+  src.connect(g).connect(a.destination); src.start(t);
+}
+const notes = (list, gap, dur, type, vol) => list.forEach((f, i) => tone(f, i * gap, dur, type, vol));
+const SFX = {
+  dice: () => { for (let i = 0; i < 10; i++) noise(i * .09, .04, .25); tone(150, 1, .3, "triangle", .35); },
+  step: () => tone(700, 0, .05, "square", .04),
+  buy: () => notes([523, 659, 784, 1047], .08, .2, "triangle"),
+  toll: () => notes([440, 349, 262], .12, .22, "sawtooth", .07),
+  invest: () => notes([392, 523, 659], .06, .15, "triangle"),
+  suit: () => notes([1319, 1760], .07, .25, "sine", .12),
+  stock: () => notes([988, 1319], .07, .12, "square", .05),
+  level: () => notes([523, 659, 784, 1047, 784, 1047, 1319], .11, .3, "triangle", .18),
+  venture: () => { noise(0, .15, .15); notes([784, 1175], .12, .25, "sine"); },
+  slots: () => { for (let i = 0; i < 12; i++) tone(500 + (i % 3) * 120, i * .1, .05, "square", .04); },
+  win_small: () => notes([659, 880, 1319], .1, .25, "triangle"),
+  lose: () => notes([330, 247], .15, .3, "sawtooth", .06),
+  bankrupt: () => notes([196, 147, 110], .25, .5, "sawtooth", .12),
+  gameover: () => notes([523, 659, 784, 1047, 1319, 1568, 2093], .13, .4, "triangle", .2),
+};
+function sfx(name) { if (!muted && actx) SFX[name](); }
+const player = id => state.players.find(p => p.id === id);
+const tileOfShop = shopId => shopId.slice(2);  // shop id = "s_" + tile id
+
+function toast(msg, color) {
+  const d = document.createElement("div");
+  d.className = "toast"; d.innerHTML = coinify(esc(msg));
+  if (color) d.style.setProperty("--c", color);
+  $("toasts").append(d);
+  while ($("toasts").children.length > 4) $("toasts").firstChild.remove();
+  setTimeout(() => { d.classList.add("out"); setTimeout(() => d.remove(), 400); }, 3200);
+}
+
+// --- board ---
+
+function buildBoard(board) {
+  const tiles = Object.values(board.tiles);
+  let minEdge = Infinity, edges = "", cells = "";
+  for (const t of tiles) for (const n of t.neighbors) {
+    const o = board.tiles[n];
+    minEdge = Math.min(minEdge, Math.hypot(o.x - t.x, o.y - t.y));
+    if (t.id < n) edges += `<line class="edge" x1="${t.x * S}" y1="${t.y * S}" x2="${o.x * S}" y2="${o.y * S}"/>`;
+  }
+  spacing = minEdge * S;
+  tileSize = spacing * 0.8;
+  const h = tileSize / 2;
+  for (const t of tiles) {
+    const shop = board.shops[t.shop_id];
+    const color = t.district_id ? board.districts[t.district_id].color : "";
+    const label = shop ? shop.current_value : SUITS[t.suit] || ICONS[t.type];
+    const tip = shop ? `${shop.name} (${board.districts[shop.district_id].name})` : t.suit || t.type;
+    cells += `<g class="tile ${t.type}" id="tile-${t.id}" transform="translate(${t.x * S} ${t.y * S})">
+      <title>${esc(tip)}</title><g class="inner">
+      <rect class="side" x="${-h}" y="${-h + tileSize * .14}" width="${tileSize}" height="${tileSize}" rx="${h / 4}"
+        fill="color-mix(in srgb, ${color || "#8d99ae"} 55%, #000)"/>
+      <rect class="base" x="${-h}" y="${-h}" width="${tileSize}" height="${tileSize}" rx="${h / 4}" ${color ? `style="stroke:${color}"` : ""}/>
+      <text class="value" font-size="${tileSize * (t.type === "bank" ? .22 : .32)}">${esc(label)}</text>
+      <text class="toll" y="${tileSize * .3}" font-size="${tileSize * .16}"></text>
+      <g class="badge" display="none" transform="translate(${-h} ${-h})">
+        <circle r="${h * .38}"/><text font-size="${h * .42}"></text></g>
+      </g></g>`;
+  }
+  const maxX = Math.max(...tiles.map(t => t.x)) * S, maxY = Math.max(...tiles.map(t => t.y)) * S;
+  fullView = { x: -tileSize, y: -tileSize, w: maxX + 2 * tileSize, h: maxY + 2 * tileSize };
+  $("board").innerHTML = edges + cells + `<g id="tokens"></g><g id="fx"></g>`;
+  setView(fullView);
+  buildMinimap(board, edges);
+}
+
+function renderShops(s) {
+  for (const shop of Object.values(s.board.shops)) {
+    const g = $("tile-" + tileOfShop(shop.id)), owner = player(shop.owner_id);
+    g.querySelector("rect.base").style.fill = owner ? owner.color : "";
+    g.querySelector(".value").textContent = shop.current_value;
+    g.querySelector(".toll").textContent = owner ? `toll ${s.tolls[shop.id]}` : "";
+    const badge = g.querySelector(".badge");
+    badge.setAttribute("display", owner ? "" : "none");
+    if (owner) {
+      badge.querySelector("circle").style.stroke = owner.color;
+      badge.querySelector("text").textContent = owner.name[0].toUpperCase();
+    }
+  }
+}
+
+// Tokens persist between syncs so the CSS transition slides them to the new tile.
+function placeTokens(s) {
+  const offsets = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
+  s.players.forEach((p, i) => {
+    let c = document.getElementById("tok-" + p.id);
+    if (!c) {
+      c = document.createElementNS(NS, "g");
+      c.id = "tok-" + p.id; c.classList.add("token");
+      const r = tileSize * .17;
+      c.innerHTML = `<circle r="${r}" cy="${r * .45}" fill="color-mix(in srgb, ${p.color} 55%, #000)"/>
+        <circle r="${r}" fill="${p.color}"/>`;
+      $("tokens").append(c);
+    }
+    if (lastPos[p.id] && lastPos[p.id] !== p.position_tile_id) sfx("step");
+    lastPos[p.id] = p.position_tile_id;
+    const t = s.board.tiles[p.position_tile_id], d = tileSize * .27;
+    c.style.transform = `translate(${t.x * S + offsets[i][0] * d}px, ${t.y * S + offsets[i][1] * d}px)`;
+    c.style.opacity = p.connected ? 1 : .35;
+    c.classList.toggle("active", p.id === s.turn_player_id && s.phase !== "game_over");
+  });
+}
+
+// --- effects ---
+
+function retrigger(el, cls) { el.classList.remove(cls); void el.getBBox(); el.classList.add(cls); }
+
+// Board effects animate SVG attributes per frame (not CSS transforms), so they stay put on the right tile.
+function tween(ms, frame, done) {
+  const t0 = performance.now();
+  requestAnimationFrame(function tick(now) {
+    const k = Math.min(1, (now - t0) / ms);
+    frame(k, 1 - (1 - k) ** 3);  // linear + ease-out progress
+    k < 1 ? requestAnimationFrame(tick) : done();
+  });
+}
+
+// Floating text over a tile; an amount like "+80G" gets a gold coin instead of the G.
+function floatText(tileId, text, color, size = .4, delay = 0) {
+  const t = state.board.tiles[tileId], fs = tileSize * size, coin = /\dG$/.test(text);
+  setTimeout(() => {
+    const g = document.createElementNS(NS, "g"), label = document.createElementNS(NS, "text");
+    label.setAttribute("fill", color); label.setAttribute("font-size", fs); label.setAttribute("text-anchor", "start");
+    label.classList.add("float"); label.textContent = coin ? text.slice(0, -1) : text;
+    g.append(label);
+    $("fx").append(g);
+    const len = label.getComputedTextLength(), r = fs * .5, total = len + (coin ? r * 2.3 : 0);
+    const cx = -total / 2 + len + r * 1.2, cy = -fs * .36;  // digits' middle sits ~0.36em above the baseline
+    label.setAttribute("x", -total / 2);
+    if (coin) g.insertAdjacentHTML("beforeend", `<circle cx="${cx}" cy="${cy}" r="${r}"
+      fill="#f4b400" stroke="#9a6700" stroke-width="${r * .14}"/><text x="${cx}" y="${cy}" font-size="${r * 1.3}"
+      fill="#000" stroke="#fff" stroke-width="${r * .16}" paint-order="stroke" font-weight="900"
+      text-anchor="middle" dominant-baseline="central">G</text>`);
+    tween(1800, (k, e) => {
+      const scale = k < .15 ? .6 + k / .15 * .55 : 1.15 - Math.min(.15, k - .15);
+      g.setAttribute("transform", `translate(${t.x * S} ${t.y * S - tileSize * .3 - e * tileSize * 1.1}) scale(${scale})`);
+      g.setAttribute("opacity", k < .1 ? k * 10 : k > .7 ? (1 - k) / .3 : 1);
+    }, () => g.remove());
+  }, delay);
+}
+
+function burst(tileId, color) {
+  const t = state.board.tiles[tileId];
+  for (let i = 0; i < 16; i++) {
+    const c = document.createElementNS(NS, "circle"), a = i / 16 * 2 * Math.PI, r = tileSize * (.9 + Math.random() * .6);
+    c.setAttribute("fill", i % 3 ? color : "#fff");
+    $("fx").append(c);
+    tween(900, (k, e) => {
+      c.setAttribute("cx", t.x * S + Math.cos(a) * r * e); c.setAttribute("cy", t.y * S + Math.sin(a) * r * e);
+      c.setAttribute("r", tileSize * .08 * (1 - k * .7)); c.setAttribute("opacity", 1 - k);
+    }, () => c.remove());
+  }
+}
+
+function showOverlay(color, ms) {
+  clearTimeout(overlayTimer);
+  document.body.style.setProperty("--c", color);
+  $("overlay").classList.add("show");
+  overlayTimer = setTimeout(() => $("overlay").classList.remove("show"), ms);
+}
+
+function setFace(n) { [...$("die").children].forEach((pip, i) => pip.classList.toggle("on", PIPS[n].includes(i))); }
+
+function rollDice(p, value) {
+  $("die").style.display = ""; $("banner").classList.remove("show");
+  $("die").className = "tumble";
+  showOverlay(p.color, 2600);
+  const spin = setInterval(() => setFace(1 + Math.floor(Math.random() * 6)), 80);
+  setTimeout(() => {
+    clearInterval(spin); setFace(value);
+    $("die").className = "land";
+    $("banner").innerHTML = `${esc(p.name)} rolled<big>${value}</big>`;
+    $("banner").classList.add("show");
+  }, 1000);
+}
+
+function bigBanner(html, color, ms = 2600) {
+  $("die").style.display = "none";
+  $("banner").innerHTML = coinify(html);
+  retrigger($("banner"), "show");
+  showOverlay(color, ms);
+}
+
+function confetti() {
+  const colors = state.players.map(p => p.color).concat("#fff");
+  for (let i = 0; i < 120; i++) {
+    const c = document.createElement("div");
+    c.className = "confetti";
+    c.style.left = Math.random() * 100 + "vw";
+    c.style.background = colors[i % colors.length];
+    c.style.animationDuration = 2 + Math.random() * 2.5 + "s";
+    c.style.animationDelay = Math.random() * 1.5 + "s";
+    document.body.append(c);
+    setTimeout(() => c.remove(), 6000);
+  }
+}
+
+const EFFECTS = {
+  DICE_ROLLED: ({ player_id, value }) => { sfx("dice"); rollDice(player(player_id), value); },
+  SHOP_BOUGHT: ({ shop_id, player_id, price }) => {
+    const tid = tileOfShop(shop_id), p = player(player_id);
+    retrigger($("tile-" + tid), "pop");
+    sfx("buy");
+    burst(tid, p.color);
+    floatText(tid, "SOLD!", p.color, .42);
+    floatText(tid, `−${price}G`, "#fff", .3, 350);
+  },
+  TOLL_PAID: ({ shop_id, amount, owner_id }) => {
+    const tid = tileOfShop(shop_id);
+    retrigger($("tile-" + tid), "shake");
+    sfx("toll");
+    floatText(tid, `−${amount}G`, "#ff6b6b", .38);
+    floatText(tid, `+${amount}G`, player(owner_id).color, .32, 450);  // in the owner's color
+  },
+  INVESTED: ({ shop_id, amount }) => {
+    const tid = tileOfShop(shop_id);
+    sfx("invest");
+    retrigger($("tile-" + tid), "pop");
+    floatText(tid, `+${amount}G`, "#80ed99", .38);
+  },
+  SUIT_GAINED: ({ suit, tile_id }) => { sfx("suit"); floatText(tile_id, SUITS[suit], "#ffd166", .6); },
+  LEVEL_UP: () => sfx("level"),  // the breakdown shows in the Bank popup
+  STOCK_TRADED: () => sfx("stock"),
+  VENTURE_PICKED: ({ player_id, bonus }) => {
+    sfx("venture");
+    if (bonus) floatText(player(player_id).position_tile_id, `+${bonus}G`, "#ffd166", .4);
+  },
+  ARCADE_RESULT: ({ reels }) => {
+    sfx("slots");
+    slotsUntil = Date.now() + 1300;
+    const spin = setInterval(() => renderModal(state), 90);
+    setTimeout(() => { clearInterval(spin); renderModal(state); sfx(reels[0] === reels[1] ? "win_small" : "lose"); }, 1300);
+  },
+  BANKRUPT: ({ player_id }) => sfx("bankrupt"),
+  GAME_OVER: ({ winner_id }) => {
+    const p = player(winner_id);
+    bigBanner(`🏆 ${esc(p.name)} wins!<big>${p.net_worth}G</big>`, p.color, 1e9);
+    sfx("gameover");
+    confetti();
+  },
+};
+
+// --- sidebar ---
+
+function renderSide(s) {
+  $("code").textContent = s.room_code;
+  $("start").style.display = s.phase === "lobby" ? "" : "none";
+  $("players").innerHTML = coinify(s.players.map(p => {
+    const stocks = Object.entries(p.stocks).reduce((sum, [d, q]) => sum + q * s.board.districts[d].stock_price, 0);
+    const pct = Math.min(100, p.net_worth / s.target_worth * 100);
+    return `<div class="card ${p.id === s.turn_player_id ? "turn" : ""} ${p.connected ? "" : "off"}" style="--c:${p.color}">
+      <div class="row"><b>${esc(p.name)}</b><span class="lv">Lv ${p.level}</span></div>
+      <div class="suits">${Object.entries(SUITS).map(([k, v]) => `<span class="${p.suits.includes(k) ? "on" : ""}">${v}</span>`).join("")}</div>
+      <div class="money">Cash ${p.cash}G · Stocks ${stocks}G</div>
+      <div class="bar"><i style="width:${pct}%"></i></div>
+      <div class="money">Worth ${p.net_worth}G / ${s.target_worth}G</div></div>`;
+  }).join(""));
+  const turn = player(s.turn_player_id);
+  const steps = `${s.steps_left} step${s.steps_left === 1 ? "" : "s"} left`;
+  $("status").textContent = !turn ? "Waiting for players…" : {
+    moving: `${turn.name} is walking: ${steps}`,
+    confirm_landing: `${turn.name}: land here?`,
+    buy_shop: `${turn.name} is thinking about buying…`,
+    invest: `${turn.name} is investing…`,
+    trade_stocks: `${turn.name} is trading stocks…`,
+    bank_reward: `${turn.name} got promoted!`,
+    buyout: `${turn.name} is eyeing a buyout…`,
+    debt: `${turn.name} is in debt and must sell!`,
+    venture: `${turn.name} is picking a Chance panel…`,
+    venture_card: `${turn.name} drew a Chance card`,
+    arcade: `${turn.name} is at the arcade`,
+    game_over: "Game over!",
+  }[s.phase] || `${turn.name} to roll`;
+  $("ticker").innerHTML = coinify(Object.values(s.board.districts).map(d => {
+    const was = prevPrices[d.id], changed = was !== undefined && was !== d.stock_price;
+    if (changed) priceMoves[d.id] = d.stock_price - was;  // arrow sticks until the next move
+    const m = priceMoves[d.id] || 0;
+    return `<div class="tick ${changed ? "flash" : ""}"><span class="sw" style="background:${d.color}"></span>${esc(d.name)}
+      <b>${d.stock_price}G</b><span class="chg ${m > 0 ? "up" : m < 0 ? "down" : ""}">${m > 0 ? "▲" + m : m < 0 ? "▼" + -m : ""}</span></div>`;
+  }).join(""));
+  for (const d of Object.values(s.board.districts)) prevPrices[d.id] = d.stock_price;
+}
+
+// --- follow camera: the board viewBox pans/zooms onto the active player ---
+
+function setView(v) {
+  view = v;
+  $("board").setAttribute("viewBox", `${v.x} ${v.y} ${v.w} ${v.h}`);
+}
+
+function cameraTarget(s) {
+  const p = player(s.turn_player_id);
+  if (!p || s.phase === "game_over") return fullView;
+  const t = s.board.tiles[p.position_tile_id], el = $("board");
+  const w = spacing * ZOOM_TILES, h = w * (el.clientHeight / el.clientWidth || .7);
+  // always centered on the player: on the tilted board, space past the edge just reads as the table's end
+  const popupOpen = s.prompt && MODAL[s.prompt.prompt_type];
+  const lift = popupOpen ? h * .22 : 0;  // with a popup in the middle, keep the player visible above it
+  const cx = t.x * S, cy = t.y * S + lift;
+  return { x: cx - w / 2, y: cy - h / 2, w, h };
+}
+
+function moveCamera(target, ms = 550) {
+  cancelAnimationFrame(camAnim);
+  const from = { ...view }, t0 = performance.now();
+  camAnim = requestAnimationFrame(function tick(now) {
+    const k = ms ? Math.min(1, (now - t0) / ms) : 1, e = 1 - (1 - k) ** 3;
+    setView(Object.fromEntries(Object.keys(from).map(key => [key, from[key] + (target[key] - from[key]) * e])));
+    if (k < 1) camAnim = requestAnimationFrame(tick);
+  });
+}
+addEventListener("resize", () => state && fullView && moveCamera(cameraTarget(state), 0));
+
+// --- minimap: board overview with ownership colors and special-square symbols ---
+
+const MM_SYMBOLS = { ...SUITS, bank: "🏦", chance: "?", arcade: "★", roll_again: "🎲", warp: "↯" };
+function buildMinimap(board, edges) {
+  const z = spacing * .7, h = z / 2;
+  const tiles = Object.values(board.tiles).map(t => {
+    const color = t.district_id ? board.districts[t.district_id].color : "#8d99ae";
+    const sym = t.type === "shop" ? "" : MM_SYMBOLS[t.suit || t.type] || "";
+    return `<g transform="translate(${t.x * S} ${t.y * S})">
+      <rect id="mm-${t.id}" x="${-h}" y="${-h}" width="${z}" height="${z}" rx="${z / 5}" fill="${t.type === "shop" ? "#fff" : "#cdd5e0"}"
+        stroke="${color}" stroke-width="${spacing * (t.type === "shop" ? .14 : .05)}"/>
+      ${sym ? `<text class="mm-sym" font-size="${z * .62}">${sym}</text>` : ""}</g>`;
+  }).join("");
+  const v = fullView;
+  $("minimap").setAttribute("viewBox", `${v.x} ${v.y} ${v.w} ${v.h}`);
+  $("minimap").innerHTML = edges + tiles;
+}
+
+function renderMinimap(s) {
+  $("mini").classList.toggle("hidden", s.phase === "lobby");
+  for (const shop of Object.values(s.board.shops)) {
+    const owner = player(shop.owner_id);
+    $("mm-" + tileOfShop(shop.id)).setAttribute("fill", owner ? owner.color : "#fff");
+  }
+}
+
+function render(s) {
+  state = s;
+  if (!tileSize) buildBoard(s.board);
+  renderSide(s);
+  document.querySelectorAll(".tile.option, .tile.trail").forEach(el => el.classList.remove("option", "trail"));
+  for (const id of s.path.slice(0, -1)) $("tile-" + id).classList.add("trail");
+  for (const id of s.options) $("tile-" + id).classList.add("option");
+  renderShops(s);
+  placeTokens(s);
+  renderModal(s);
+  renderMinimap(s);
+  moveCamera(cameraTarget(s));
+}
+
+const mrow = (l, r, cls = "") => `<div class="${cls}"><span>${l}</span><b>${r}</b></div>`;
+const MODAL = {
+  BUY_SHOP: (s, p, pr) => {
+    const shop = s.board.shops[pr.shop_id], d = s.board.districts[shop.district_id];
+    return `<h2>🏪 ${esc(shop.name)}?</h2><div class="sub" style="color:${d.color}">■ ${esc(d.name)}</div>
+      <div class="rows">${mrow("Price", shop.current_value + "G")}${mrow("Base rent", Math.floor(shop.current_value * .2) + "G")}</div>`;
+  },
+  BUYOUT: (s, p, pr) => {
+    const shop = s.board.shops[pr.shop_id];
+    return `<h2>💰 Buy out ${esc(shop.name)}?</h2><div class="rows">${mrow("Owner", esc(player(shop.owner_id).name))}
+      ${mrow("Buyout price (5×)", pr.price + "G")}</div>`;
+  },
+  INVEST: (s, p, pr) => `<h2>📈 Investing</h2><div class="rows">${Object.entries(pr.shops).map(([id, room]) =>
+    mrow(esc(s.board.shops[id].name), `${s.board.shops[id].current_value}G · up to +${room}G`)).join("")}</div>`,
+  STOCKS: (s, p, pr) => `<h2>${pr.at_bank ? "🏦 Stock market" : "📉 Selling stocks"}</h2><div class="rows">${
+    Object.values(s.board.districts).map(d => mrow(`<span style="color:${d.color}">■</span> ${esc(d.name)}`,
+      `${d.stock_price}G · owns ${p.stocks[d.id] || 0}`)).join("")}</div>`,
+  BANK_REWARD: (s, p, pr) => `<h2>⭐ Promoted to level ${pr.level}!</h2><div class="rows">${mrow("Base salary", pr.base + "G")}
+    ${mrow(`Promotion bonus (150G × ${pr.level - 1})`, pr.promotion + "G")}${mrow("Shop bonus", pr.shop_bonus + "G")}
+    ${mrow("Salary", "+" + pr.total + "G", "total")}</div>`,
+  VENTURE: s => `<h2>❓ Chance grid</h2><div class="vgrid">${s.venture_grid.map(o =>
+    `<i style="${o ? `background:${player(o).color}` : ""}"></i>`).join("")}</div>
+    <div class="sub">Line up 4+ panels of your color for bonus gold</div>`,
+  VENTURE_CARD: (s, p, pr) => `<h2>🃏 Chance card</h2><div class="card">${esc(pr.text)}</div>
+    ${pr.optional ? `<div class="sub">${esc(p.name)} may accept or decline</div>` : ""}`,
+  ARCADE: (s, p, pr) => {
+    const spinning = Date.now() < slotsUntil, r = pr.result;
+    const reels = !r ? ["seven", "coin", "star"] : spinning ? [0, 1, 2].map(() => REEL_KEYS[Math.floor(Math.random() * 4)]) : r.reels;
+    return `<h2>🎰 Lucky Slots</h2><div class="reels">${reels.map(k => REEL[k]).join("")}</div>
+      <div class="prize">${!r ? "Spinning soon…" : spinning ? "…" : esc(r.prize)}</div>`;
+  },
+  DEBT: (s, p, pr) => `<h2>⚠️ ${esc(p.name)} owes ${pr.debt}G</h2><div class="sub">Must sell; shops go to the Bank at 75%</div>
+    <div class="rows">${pr.items.map(it => mrow(esc(it.label), "+" + it.value + "G")).join("")}</div>`,
+};
+const REEL_KEYS = Object.keys(REEL);
+
+function renderModal(s) {
+  const pr = s.prompt, p = player(s.turn_player_id), build = pr && MODAL[pr.prompt_type];
+  $("modal").classList.toggle("hidden", !build || s.phase === "game_over");
+  if (!build) { $("modal").dataset.kind = ""; return; }
+  const card = $("modal").querySelector(".mcard"), key = pr.prompt_type + (pr.text || "");
+  card.style.setProperty("--mc", p.color);
+  card.innerHTML = coinify(`<div class="who">${esc(p.name)}</div>` + build(s, p, pr));
+  if ($("modal").dataset.kind !== key) { $("modal").dataset.kind = key; retriggerHtml(card); }  // pop in only when it changes
+}
+function retriggerHtml(el) { el.style.animation = "none"; void el.offsetWidth; el.style.animation = ""; }
+
+ws.onmessage = e => {
+  const { event, payload } = JSON.parse(e.data);
+  if (event === "STATE_SYNC") {
+    render(payload);
+    // effects arrive just before the state they belong to; play them on the fresh board
+    pendingFx.splice(0).forEach(([ev, pl]) => EFFECTS[ev](pl));
+  } else if (event === "TOAST_ALERT" || event === "ERROR") toast(payload.message);
+  else if (EFFECTS[event]) pendingFx.push([event, payload]);
+};
+</script>
+</body>
+</html>

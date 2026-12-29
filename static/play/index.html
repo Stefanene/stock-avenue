@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Stock Avenue</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; font-family: system-ui, sans-serif; background: #14213d; color: #fff;
+         min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
+  input, #join button { display: block; width: 100%; font-size: 22px; padding: 14px; margin: 8px 0; border-radius: 10px; border: 0; }
+  #code-in { text-transform: uppercase; letter-spacing: 6px; }
+  #join button { background: #fca311; font-weight: 700; }
+  #err { color: #ff8080; min-height: 1.2em; margin: 4px 0 0; }
+  .hidden { display: none !important; }
+  /* gold coin standing in for "G" */
+  /* sizes are in the coin's own em (0.8 × the number's): 1.5em ≈ 1.2× the number's font size */
+  .g { display: inline-flex; align-items: center; justify-content: center; width: 1.5em; height: 1.5em; margin-left: .15em;
+       border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ffe27a, #f4b400 55%, #c98a00); color: #000;
+       font: normal 900 .8em/1 system-ui, sans-serif; box-shadow: inset 0 -1px 0 #9a6700;
+       text-shadow: 1px 0 #fff, -1px 0 #fff, 0 1px #fff, 0 -1px #fff, 1px 1px #fff, -1px -1px #fff, 1px -1px #fff, -1px 1px #fff;
+       vertical-align: .1em; }  /* inline-flex aligns by the G's baseline; this nudge centers the coin on the digits */
+
+  #game { flex: 1; display: flex; flex-direction: column; gap: 12px; }
+  #screen { background: #0b132b; border: 4px solid var(--c, #5c677d); border-radius: 12px; padding: 12px 14px; }
+  #me { font-size: 22px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  #me .lv { margin-left: auto; font-size: 13px; background: var(--c); color: #000; padding: 2px 10px; border-radius: 99px; }
+  #suits { font-size: 20px; letter-spacing: 6px; margin: 2px 0; }
+  #suits span { opacity: .2; }
+  #suits span.on { opacity: 1; color: #ffd166; }
+  #suits small { font-size: 13px; letter-spacing: 0; color: #ffd166; }
+  #cash { opacity: .8; font-size: 14px; white-space: pre-line; }
+  #msg { font-size: 19px; white-space: pre-line; margin-top: 8px; }
+  #msg:empty { display: none; }
+  .die { width: 84px; height: 84px; margin: 6px auto; background: #fff; border-radius: 16px; padding: 12px; display: grid; gap: 4px;
+         grid-template: repeat(3, 1fr) / repeat(3, 1fr); border: 4px solid var(--c); }
+  .die i { border-radius: 50%; background: #14213d; visibility: hidden; }
+  .die i.on { visibility: visible; }
+  .tumble { animation: tumble .3s linear infinite; }
+  @keyframes tumble { 50% { transform: rotate(180deg) scale(.85); } to { transform: rotate(360deg); } }
+  .land { animation: land .4s cubic-bezier(.3, 1.8, .5, 1); }
+  @keyframes land { from { transform: scale(1.4); } }
+
+  /* center popup: lives in the space between the status screen and the gamepad */
+  #popup { margin: auto 0; background: #fff; color: #14213d; border-radius: 18px; padding: 16px; border-top: 10px solid var(--c);
+           box-shadow: 0 14px 40px #000a; animation: pop-in .3s cubic-bezier(.3, 1.6, .5, 1); }
+  @keyframes pop-in { from { transform: scale(.8) translateY(20px); opacity: 0; } }
+  #popup h2 { margin: 0 0 6px; font-size: 22px; }
+  #popup .sub { opacity: .65; font-size: 14px; margin-bottom: 8px; }
+  #popup .big { font-size: 30px; font-weight: 900; }
+  #popup .rows div { display: flex; justify-content: space-between; padding: 6px 8px; border-radius: 8px; font-size: 16px; }
+  #popup .rows div.sel { background: #14213d; color: #fff; }
+  #popup .rows div.total { border-top: 2px solid #14213d22; font-weight: 800; margin-top: 4px; }
+  #popup .warn { color: #c1121f; font-weight: 700; font-size: 14px; }
+  #popup .hints { margin-top: 12px; display: flex; gap: 14px; justify-content: center; font-weight: 700; font-size: 16px; }
+  #popup .card { background: #ffe8a3; border-radius: 12px; padding: 14px; font-size: 18px; font-weight: 600; }
+  #popup .reels { font-size: 46px; text-align: center; letter-spacing: 8px; }
+  #grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; margin: 6px auto; max-width: 200px; }
+  #grid i { aspect-ratio: 1; border-radius: 4px; background: #d7dce5; }
+  #grid i.cur { outline: 3px solid #fca311; outline-offset: 1px; }
+
+  #pad { display: flex; justify-content: space-between; align-items: center; padding: 4px 4px 20px; margin-top: auto;
+         touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+  #popup:not(.hidden) ~ #pad { margin-top: 0; }
+  #pad.idle { opacity: .45; }
+  #dpad { display: grid; grid-template: repeat(3, 60px) / repeat(3, 60px); }
+  #dpad button { border: 0; background: #3a3f55; color: #8d99ae; font-size: 26px; }
+  #dpad [data-btn=up] { grid-area: 1 / 2; border-radius: 10px 10px 0 0; }
+  #dpad [data-btn=left] { grid-area: 2 / 1; border-radius: 10px 0 0 10px; }
+  #dpad .hub { grid-area: 2 / 2; background: #3a3f55; }
+  #dpad [data-btn=right] { grid-area: 2 / 3; border-radius: 0 10px 10px 0; }
+  #dpad [data-btn=down] { grid-area: 3 / 2; border-radius: 0 0 10px 10px; }
+  #dpad button.valid { color: #fff; }
+  #dpad button.back { color: #8ecae6; }
+  #ab { display: flex; gap: 14px; transform: rotate(-20deg); }
+  #ab button { width: 72px; height: 72px; border-radius: 50%; border: 0; font-size: 28px; font-weight: 800; color: #fff; }
+  [data-btn=a] { background: #e63946; margin-top: -40px; }
+  [data-btn=b] { background: #3a86ff; margin-top: 40px; }
+  #pad button:active, #pad button.down { filter: brightness(1.4); transform: scale(.94); }
+</style>
+</head>
+<body>
+<form id="join">
+  <h1>Stock Avenue</h1>
+  <input id="code-in" placeholder="ROOM CODE" maxlength="4" autocomplete="off" required>
+  <input id="name-in" placeholder="Your name" maxlength="16" required>
+  <button>Join</button>
+</form>
+<div id="game" class="hidden">
+  <div id="screen">
+    <div id="me"></div>
+    <div id="suits"></div>
+    <div id="cash"></div>
+    <div id="die" class="die hidden"></div>
+    <div id="msg"></div>
+  </div>
+  <div id="popup" class="hidden"></div>
+  <div id="pad" class="idle">
+    <div id="dpad">
+      <button data-btn="up" aria-label="Up">▲</button>
+      <button data-btn="left" aria-label="Left">◀</button>
+      <div class="hub"></div>
+      <button data-btn="right" aria-label="Right">▶</button>
+      <button data-btn="down" aria-label="Down">▼</button>
+    </div>
+    <div id="ab">
+      <button data-btn="b" aria-label="B, back">B</button>
+      <button data-btn="a" aria-label="A, select">A</button>
+    </div>
+  </div>
+</div>
+<p id="err"></p>
+<script>
+const $ = id => document.getElementById(id);
+const SUITS = { spade: "♠ Spade", heart: "♥ Heart", diamond: "♦ Diamond", club: "♣ Club" };
+const DIRS = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 };  // screen coords, y grows down
+const ARROWS = { up: "▲", down: "▼", left: "◀", right: "▶" };
+const NAMES = { bank: "Bank", chance: "? Chance", arcade: "★ Arcade", warp: "Warp", roll_again: "🎲 Roll again" };
+const REEL = { seven: "7️⃣", coin: "🪙", star: "⭐", chart: "📈" };
+const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+const KEYS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
+               Enter: "a", z: "a", " ": "a", Backspace: "b", x: "b", Escape: "b" };
+const POPUPS = ["BUY_SHOP", "BUYOUT", "INVEST", "STOCKS", "BANK_REWARD", "VENTURE", "VENTURE_CARD", "ARCADE", "DEBT"];
+const INVEST_STEP = 50, STOCK_STEP = 10, MAX_SHARES = 99, GRID = 8;
+
+let session = null, ws, state = null;
+let prompt = null;    // current PLAYER_PROMPT payload, if it's our move
+let dirs = {};        // d-pad direction -> tile id while walking (includes the step back)
+let menu = { i: 0, amount: 0 };  // cursor for list popups (invest shops, stock districts, debt items, venture panel)
+let holdUntil = 0;    // input waits for our dice / slot animation to finish
+$("die").innerHTML = "<i></i>".repeat(9);
+try { session = JSON.parse(localStorage.getItem("session")); } catch {}
+
+function sendEvt(event, payload = {}) { ws.send(JSON.stringify({ event, payload })); }
+const buzz = () => navigator.vibrate?.(60);
+const me = () => state?.players.find(p => p.id === session?.player_id);
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+// "123G" -> 123 + a gold coin. Run on already-escaped HTML.
+const coinify = html => String(html).replace(/(\d)G(?![A-Za-z])/g, '$1<i class="g">G</i>');
+
+const row = (l, r, cls = "") => `<div class="${cls}"><span>${l}</span><b>${r}</b></div>`;
+const districts = () => Object.values(state.board.districts);
+
+function describe(id) {
+  const t = state.board.tiles[id], shop = state.board.shops[t.shop_id];
+  if (shop) return `${shop.name} (${shop.current_value}G)`;
+  return SUITS[t.suit] || NAMES[t.type];
+}
+
+// Give each option its own d-pad direction: closest angle wins, greedily, so up to 4 options always fit.
+function mapDirections(options) {
+  const here = state.board.tiles[me().position_tile_id], map = {};
+  const angleDiff = (a, b) => Math.abs(((a - b + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+  options.flatMap(id => {
+    const t = state.board.tiles[id], a = Math.atan2(t.y - here.y, t.x - here.x);
+    return Object.entries(DIRS).map(([dir, d]) => ({ id, dir, diff: angleDiff(a, d) }));
+  }).sort((p, q) => p.diff - q.diff).forEach(({ id, dir }) => {
+    if (!(dir in map) && !Object.values(map).includes(id)) map[dir] = id;
+  });
+  return map;
+}
+
+// Shares you can trade in the selected district: [-owned, +affordable], at most 99 either way, buying only at the Bank.
+function tradeBounds() {
+  const p = me(), d = districts()[menu.i];
+  const maxBuy = prompt.at_bank ? Math.min(MAX_SHARES, Math.floor(Math.max(0, p.cash) / d.stock_price)) : 0;
+  return [-Math.min(MAX_SHARES, p.stocks[d.id] || 0), maxBuy];
+}
+
+// --- popups: each returns [title, body html, hints html] ---
+
+const POPUP = {
+  BUY_SHOP() {
+    const shop = state.board.shops[prompt.shop_id], d = state.board.districts[shop.district_id], p = me();
+    const left = p.cash - shop.current_value;
+    return [`🏪 ${esc(shop.name)}`, `<div class="sub" style="color:${d.color}">■ ${esc(d.name)}</div>
+      <div class="rows">${row("Price", shop.current_value + "G")}${row("Base rent", Math.floor(shop.current_value * .2) + "G")}
+      ${row("Cash after", left + "G", "total")}</div>
+      ${left < 0 ? `<div class="warn">You'll have to sell stocks to cover ${-left}G</div>` : ""}`, "Ⓐ Buy · Ⓑ Close"];
+  },
+  BUYOUT() {
+    const shop = state.board.shops[prompt.shop_id], owner = state.players.find(q => q.id === shop.owner_id);
+    return [`💰 Buy out ${esc(shop.name)}?`, `<div class="sub">Force ${esc(owner.name)} to sell for 5× its value</div>
+      <div class="rows">${row("Price", prompt.price + "G")}${row("Cash after", me().cash - prompt.price + "G", "total")}</div>`,
+      "Ⓐ Buy out · Ⓑ Close"];
+  },
+  INVEST() {
+    const ids = Object.keys(prompt.shops), id = ids[menu.i], room = prompt.shops[id];
+    return ["📈 Invest in your shops", `<div class="rows">${ids.map((s, i) =>
+      row(esc(state.board.shops[s].name), state.board.shops[s].current_value + "G", i === menu.i ? "sel" : "")).join("")}</div>
+      <div class="big" style="text-align:center">◀ ${menu.amount}G ▶</div><div class="sub" style="text-align:center">max ${room}G this turn</div>`,
+      "▲▼ shop · Ⓐ Invest · Ⓑ Close"];
+  },
+  STOCKS() {
+    const p = me(), d = districts()[menu.i], q = menu.amount;
+    const action = q > 0 ? `Buy ${q} · −${q * d.stock_price}G` : q < 0 ? `Sell ${-q} · +${-q * d.stock_price}G` : "◀ sell · buy ▶";
+    const done = prompt.at_bank && prompt.steps_left ? ` (${plural(prompt.steps_left, "step")} left)` : "";
+    return [prompt.at_bank ? "🏦 Stock market" : "📉 Sell stocks", `<div class="rows">${districts().map((x, i) =>
+      row(`<span style="color:${i === menu.i ? "#fff" : x.color}">■</span> ${esc(x.name)}`,
+          `${x.stock_price}G · own ${p.stocks[x.id] || 0}`, i === menu.i ? "sel" : "")).join("")}</div>
+      <div class="big" style="text-align:center;font-size:22px">${action}</div>`, `Ⓐ Trade · Ⓑ Close${done}`];
+  },
+  BANK_REWARD() {
+    const r = prompt;
+    return [`⭐ Promotion! Level ${r.level}`, `<div class="rows">${row("Base salary", r.base + "G")}
+      ${row(`Promotion bonus (150G × ${r.level - 1})`, r.promotion + "G")}${row("Shop bonus (10% of shops)", r.shop_bonus + "G")}
+      ${row("Total", "+" + r.total + "G", "total")}</div>
+      ${r.wilds_used ? `<div class="sub">Used ${plural(r.wilds_used, "wild suit card")}</div>` : ""}`, "Ⓑ Close"];
+  },
+  VENTURE() {
+    const colors = Object.fromEntries(state.players.map(p => [p.id, p.color]));
+    const cells = state.venture_grid.map((o, i) =>
+      `<i class="${i === menu.i ? "cur" : ""}" style="${o ? `background:${colors[o]}` : ""}"></i>`).join("");
+    return ["❓ Chance: pick a panel", `<div id="grid">${cells}</div><div class="sub">Line up 4+ of your color for bonus gold</div>`,
+      "✥ move · Ⓐ Flip"];
+  },
+  VENTURE_CARD() {
+    return ["🃏 Chance card", `<div class="card">${esc(prompt.text)}</div>`,
+      prompt.optional ? "Ⓐ Accept · Ⓑ Decline" : "Ⓐ OK"];
+  },
+  ARCADE() {
+    const r = prompt.result, spinning = Date.now() < holdUntil;
+    if (!r) return ["🎰 Lucky Slots", `<div class="reels">7️⃣🪙⭐</div><div class="sub" style="text-align:center">
+      Three 7s: 500G × level · Coins: 50G × level · Stars: wild suit · Charts: 5 shares</div>`, "Ⓐ Spin · Ⓑ Skip"];
+    const reels = spinning ? [0, 1, 2].map(() => Object.values(REEL)[Math.floor(Math.random() * 4)]) : r.reels.map(s => REEL[s]);
+    return ["🎰 Lucky Slots", `<div class="reels">${reels.join("")}</div>
+      <div class="big" style="text-align:center;font-size:20px">${spinning ? "…" : esc(r.prize)}</div>`, spinning ? "" : "Ⓑ Close"];
+  },
+  DEBT() {
+    return ["⚠️ In debt!", `<div class="sub">Sell something to cover <b>${prompt.debt}G</b>. Shops sell to the Bank at 75%.</div>
+      <div class="rows">${prompt.items.map((it, i) =>
+        row(`${it.kind === "shop" ? "🏪" : "📈"} ${esc(it.label)}`, "+" + it.value + "G", i === menu.i ? "sel" : "")).join("")}</div>`,
+      "▲▼ pick · Ⓐ Sell"];
+  },
+};
+
+function render() {
+  const p = me();
+  if (!p) return;
+  document.body.style.setProperty("--c", p.color);
+  $("me").innerHTML = `${esc(p.name)}<span class="lv">Lv ${p.level}</span>`;
+  $("suits").innerHTML = ["spade", "heart", "diamond", "club"]
+    .map(k => `<span class="${p.suits.includes(k) ? "on" : ""}">${SUITS[k][0]}</span>`).join("")
+    + (p.wild_suits ? ` <small>+${p.wild_suits} wild</small>` : "");
+  const shares = Object.entries(p.stocks).map(([d, q]) => `${state.board.districts[d].name} ×${q}`).join(", ");
+  $("cash").innerHTML = coinify(esc(`Cash ${p.cash}G · Worth ${p.net_worth}G / ${state.target_worth}G` + (shares ? `\nStocks: ${shares}` : "")));
+  const holding = Date.now() < holdUntil, rolling = holding && !prompt?.result;
+  $("die").classList.toggle("hidden", !rolling || prompt?.prompt_type === "ARCADE");
+  const turn = state.players.find(q => q.id === state.turn_player_id), t = prompt?.prompt_type;
+  let msg = "";
+  if (state.phase === "lobby") msg = "Waiting for the host to start…";
+  else if (state.phase === "game_over") {
+    const w = state.players.find(q => q.id === state.winner_id);
+    msg = w.id === p.id ? "🏆 You win!" : `🏆 ${w.name} wins!` + (p.bankrupt ? "\nYou went bankrupt." : "");
+  } else if (rolling && t !== "ARCADE") msg = "";
+  else if (!prompt) msg = turn.id === p.id ? "…" : `${turn.name}'s turn`;
+  else if (t === "ROLL") msg = "Your turn!\nⒶ Roll the dice" + (prompt.can_sell ? "\nⒷ Sell stocks" : "");
+  else if (t === "MOVE") {
+    const ahead = Object.entries(dirs).filter(([, id]) => id !== prompt.back)
+      .map(([dir, id]) => `${ARROWS[dir]} ${describe(id)}`).join("\n");
+    msg = `${plural(prompt.steps_left, "step")} left\n${ahead}` + (prompt.back ? "\nⒷ Step back" : "");
+  } else if (t === "CONFIRM_LANDING") msg = `Land on ${describe(prompt.tile_id)}?\nⒶ Land here   Ⓑ Go back`;
+  else msg = "Your move ↓";
+  $("msg").innerHTML = coinify(esc(msg));
+  const pop = POPUPS.includes(t) && !(rolling && t !== "ARCADE");
+  $("popup").classList.toggle("hidden", !pop);
+  if (pop) {
+    const [title, body, hints] = POPUP[t]();
+    $("popup").innerHTML = coinify(`<h2>${title}</h2>${body}<div class="hints">${hints}</div>`);
+  }
+  $("pad").classList.toggle("idle", !prompt || holding);
+  const listMenu = ["INVEST", "STOCKS", "DEBT", "VENTURE"].includes(t);
+  for (const b of document.querySelectorAll("#dpad button")) {
+    b.classList.toggle("valid", b.dataset.btn in dirs || listMenu);
+    b.classList.toggle("back", b.dataset.btn in dirs && dirs[b.dataset.btn] === prompt.back);
+  }
+}
+
+function hold(ms) { holdUntil = Date.now() + ms; render(); setTimeout(render, ms + 50); }
+
+function rollAnimation(value) {
+  const die = $("die"), face = n => [...die.children].forEach((pip, i) => pip.classList.toggle("on", PIPS[n].includes(i)));
+  die.className = "die tumble";
+  const spin = setInterval(() => face(1 + Math.floor(Math.random() * 6)), 80);
+  hold(1100);
+  setTimeout(() => { clearInterval(spin); face(value); die.className = "die land"; navigator.vibrate?.(30); }, 800);
+}
+
+function slotAnimation() {
+  hold(1300);
+  const spin = setInterval(render, 90);
+  setTimeout(() => { clearInterval(spin); navigator.vibrate?.(40); }, 1300);
+}
+
+// Lock input until the server answers with the next prompt, so fast taps can't double-step.
+function send(event, payload) { prompt = null; dirs = {}; sendEvt(event, payload); }
+
+function moveCursor(btn, count) {
+  const step = { down: 1, up: -1 }[btn];
+  if (step) menu.i = (menu.i + step + count) % count;
+}
+
+function press(btn) {
+  if (Date.now() < holdUntil) return;
+  if (!prompt) return buzz();
+  const t = prompt.prompt_type;
+  if (t === "ROLL") {
+    if (btn === "a") send("ROLL_DICE");
+    else if (btn === "b" && prompt.can_sell) send("OPEN_STOCKS");
+    else return buzz();
+  } else if (t === "MOVE") {
+    if (btn in dirs) send("SELECT_TILE", { tile_id: dirs[btn] });
+    else if (btn === "b" && prompt.back) send("STEP_BACK");
+    else return buzz();
+  } else if (t === "CONFIRM_LANDING") {
+    if (btn === "a") send("CONFIRM_LANDING");
+    else if (btn === "b") send("STEP_BACK");
+    else return buzz();
+  } else if (btn === "b" && t !== "DEBT" && t !== "VENTURE") {
+    send("DISMISS");  // Ⓑ closes any popup
+  } else if (t === "BUY_SHOP" || t === "BUYOUT") {
+    if (btn === "a") send(t);
+    else return buzz();
+  } else if (t === "BANK_REWARD") {
+    if (btn === "a") send("DISMISS");
+    else return buzz();
+  } else if (t === "INVEST") {
+    const ids = Object.keys(prompt.shops), room = () => prompt.shops[ids[menu.i]];
+    if (btn === "up" || btn === "down") { moveCursor(btn, ids.length); menu.amount = Math.min(menu.amount, room()); }
+    else if (btn === "left") { if (!menu.amount) return buzz(); menu.amount = Math.max(0, menu.amount - INVEST_STEP); }
+    else if (btn === "right") { if (menu.amount === room()) return buzz(); menu.amount = Math.min(room(), menu.amount + INVEST_STEP); }
+    else if (btn === "a") { if (!menu.amount) return buzz(); send("INVEST_SHOP", { shop_id: ids[menu.i], amount: menu.amount }); }
+  } else if (t === "STOCKS") {
+    if (btn === "up" || btn === "down") { moveCursor(btn, districts().length); menu.amount = 0; }
+    else if (btn === "left" || btn === "right") {
+      const [lo, hi] = tradeBounds();
+      const next = Math.max(lo, Math.min(hi, menu.amount + (btn === "right" ? STOCK_STEP : -STOCK_STEP)));
+      if (next === menu.amount) return buzz();
+      menu.amount = next;
+    } else if (btn === "a") {
+      if (!menu.amount) return buzz();
+      send("TRADE_STOCK", { district_id: districts()[menu.i].id, delta: menu.amount });
+    }
+  } else if (t === "VENTURE") {
+    const r = Math.floor(menu.i / GRID), c = menu.i % GRID;
+    const moves = { up: [-1, 0], down: [1, 0], left: [0, -1], right: [0, 1] };
+    if (btn in moves) menu.i = ((r + moves[btn][0] + GRID) % GRID) * GRID + (c + moves[btn][1] + GRID) % GRID;
+    else if (btn === "a") { if (state.venture_grid[menu.i]) return buzz(); send("VENTURE_PICK", { index: menu.i }); }
+    else return buzz();
+  } else if (t === "VENTURE_CARD") {
+    if (btn === "a") send("VENTURE_ACCEPT");
+    else return buzz();
+  } else if (t === "ARCADE") {
+    if (btn === "a" && !prompt.result) send("ARCADE_SPIN");
+    else if (btn === "a") send("DISMISS");
+    else return buzz();
+  } else if (t === "DEBT") {
+    if (btn === "up" || btn === "down") moveCursor(btn, prompt.items.length);
+    else if (btn === "a") { const it = prompt.items[menu.i]; send("DEBT_SELL", { kind: it.kind, id: it.id }); }
+    else return buzz();
+  }
+  render();
+}
+
+// pointerdown fires immediately on touch (no click delay); preventDefault stops double-tap zoom.
+for (const b of document.querySelectorAll("#pad button")) {
+  b.addEventListener("pointerdown", e => { e.preventDefault(); press(b.dataset.btn); });
+}
+document.addEventListener("keydown", e => {
+  const btn = KEYS[e.key];
+  if (!btn || $("game").classList.contains("hidden")) return;
+  e.preventDefault();
+  const el = document.querySelector(`[data-btn=${btn}]`);
+  el.classList.add("down"); setTimeout(() => el.classList.remove("down"), 100);
+  press(btn);
+});
+
+function connect() {
+  ws = new WebSocket((location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/ws");
+  ws.onopen = () => { if (session) sendEvt("JOIN_ROOM", session); };
+  ws.onclose = () => setTimeout(connect, 1000);  // phones sleep; keep retrying and rejoin as the same player
+  ws.onmessage = e => {
+    const { event, payload } = JSON.parse(e.data);
+    if (event === "JOINED") {
+      session = { ...session, ...payload };
+      try { localStorage.setItem("session", JSON.stringify(session)); } catch {}
+      $("join").classList.add("hidden"); $("game").classList.remove("hidden"); $("err").textContent = "";
+    } else if (event === "STATE_SYNC") {
+      state = payload;
+      prompt = null; dirs = {};  // a fresh PLAYER_PROMPT follows if it's our move
+      if (state.turn_player_id !== session?.player_id) menu = { i: 0, amount: 0 };
+      render();
+    } else if (event === "PLAYER_PROMPT") {
+      const sameMenu = ["STOCKS", "DEBT"].includes(payload.prompt_type) && menu.kind === payload.prompt_type;
+      prompt = payload;
+      dirs = payload.prompt_type === "MOVE"
+        ? mapDirections([...payload.options, ...(payload.back ? [payload.back] : [])]) : {};
+      if (!sameMenu) {  // keep the cursor between trades in the same menu
+        menu = { kind: payload.prompt_type, i: 0, amount: 0 };
+        if (payload.prompt_type === "INVEST") {
+          const landed = state.board.tiles[me().position_tile_id].shop_id;  // start on the shop you landed on
+          menu.i = Math.max(0, Object.keys(payload.shops).indexOf(landed));
+        }
+        if (payload.prompt_type === "VENTURE") menu.i = Math.max(0, state.venture_grid.indexOf(null));
+      } else menu.amount = 0;
+      $("err").textContent = "";
+      render();
+    } else if (event === "DICE_ROLLED" && payload.player_id === session?.player_id) {
+      rollAnimation(payload.value);
+    } else if (event === "ARCADE_RESULT" && payload.player_id === session?.player_id) {
+      slotAnimation();
+    } else if (event === "ERROR") {
+      $("err").textContent = payload.message;
+      if (!$("game").classList.contains("hidden")) return;
+      session = null;  // saved session was stale; show the join form again
+      try { localStorage.removeItem("session"); } catch {}
+    }
+  };
+}
+
+$("join").onsubmit = e => {
+  e.preventDefault();
+  session = { room_code: $("code-in").value.toUpperCase(), name: $("name-in").value };
+  sendEvt("JOIN_ROOM", session);
+};
+connect();
+</script>
+</body>
+</html>
