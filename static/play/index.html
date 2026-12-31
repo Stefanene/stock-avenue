@@ -113,9 +113,9 @@
 <script>
 const $ = id => document.getElementById(id);
 const SUITS = { spade: "♠ Spade", heart: "♥ Heart", diamond: "♦ Diamond", club: "♣ Club" };
-const DIRS = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 };  // screen coords, y grows down
 const ARROWS = { up: "▲", down: "▼", left: "◀", right: "▶" };
-const NAMES = { bank: "Bank", chance: "? Chance", arcade: "★ Arcade", warp: "Warp", roll_again: "🎲 Roll again" };
+const NAMES = { bank: "Bank", chance: "? Chance", arcade: "★ Arcade", warp: "Warp", roll_again: "🎲 Roll again",
+                stockbroker: "📈 Stockbroker", take_a_break: "☕ Take a break", boon: "✨ Boon" };
 const REEL = { seven: "7️⃣", coin: "🪙", star: "⭐", chart: "📈" };
 const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
 const KEYS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
@@ -125,7 +125,7 @@ const INVEST_STEP = 50, STOCK_STEP = 10, MAX_SHARES = 99, GRID = 8;
 
 let session = null, ws, state = null;
 let prompt = null;    // current PLAYER_PROMPT payload, if it's our move
-let dirs = {};        // d-pad direction -> tile id while walking (includes the step back)
+let dirs = {};        // d-pad button -> tile id while walking (includes the step back); decided by the server
 let menu = { i: 0, amount: 0 };  // cursor for list popups (invest shops, stock districts, debt items, venture panel)
 let holdUntil = 0;    // input waits for our dice / slot animation to finish
 $("die").innerHTML = "<i></i>".repeat(9);
@@ -146,19 +146,6 @@ function describe(id) {
   const t = state.board.tiles[id], shop = state.board.shops[t.shop_id];
   if (shop) return `${shop.name} (${shop.current_value}G)`;
   return SUITS[t.suit] || NAMES[t.type];
-}
-
-// Give each option its own d-pad direction: closest angle wins, greedily, so up to 4 options always fit.
-function mapDirections(options) {
-  const here = state.board.tiles[me().position_tile_id], map = {};
-  const angleDiff = (a, b) => Math.abs(((a - b + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
-  options.flatMap(id => {
-    const t = state.board.tiles[id], a = Math.atan2(t.y - here.y, t.x - here.x);
-    return Object.entries(DIRS).map(([dir, d]) => ({ id, dir, diff: angleDiff(a, d) }));
-  }).sort((p, q) => p.diff - q.diff).forEach(({ id, dir }) => {
-    if (!(dir in map) && !Object.values(map).includes(id)) map[dir] = id;
-  });
-  return map;
 }
 
 // Shares you can trade in the selected district: [-owned, +affordable], at most 99 either way, buying only at the Bank.
@@ -196,9 +183,12 @@ const POPUP = {
     const p = me(), d = districts()[menu.i], q = menu.amount;
     const action = q > 0 ? `Buy ${q} · −${q * d.stock_price}G` : q < 0 ? `Sell ${-q} · +${-q * d.stock_price}G` : "◀ sell · buy ▶";
     const done = prompt.at_bank && prompt.steps_left ? ` (${plural(prompt.steps_left, "step")} left)` : "";
-    return [prompt.at_bank ? "🏦 Stock market" : "📉 Sell stocks", `<div class="rows">${districts().map((x, i) =>
-      row(`<span style="color:${i === menu.i ? "#fff" : x.color}">■</span> ${esc(x.name)}`,
-          `${x.stock_price}G · own ${p.stocks[x.id] || 0}`, i === menu.i ? "sel" : "")).join("")}</div>
+    const all = districts(), lo = Math.max(0, Math.min(all.length - 5, menu.i - 2));  // 5-row window around the cursor
+    return [prompt.at_bank ? "🏦 Stock market" : "📉 Sell stocks", `<div class="rows">${all.slice(lo, lo + 5).map((x, k) => {
+      const i = lo + k;
+      return row(`<span style="color:${i === menu.i ? "#fff" : x.color}">■</span> ${esc(x.name)}`,
+                 `${x.stock_price}G · own ${p.stocks[x.id] || 0}`, i === menu.i ? "sel" : "");
+    }).join("")}</div>${all.length > 5 ? `<div class="sub" style="text-align:center">${menu.i + 1} / ${all.length}</div>` : ""}
       <div class="big" style="text-align:center;font-size:22px">${action}</div>`, `Ⓐ Trade · Ⓑ Close${done}`];
   },
   BANK_REWARD() {
@@ -394,8 +384,7 @@ function connect() {
     } else if (event === "PLAYER_PROMPT") {
       const sameMenu = ["STOCKS", "DEBT"].includes(payload.prompt_type) && menu.kind === payload.prompt_type;
       prompt = payload;
-      dirs = payload.prompt_type === "MOVE"
-        ? mapDirections([...payload.options, ...(payload.back ? [payload.back] : [])]) : {};
+      dirs = payload.prompt_type === "MOVE" ? payload.dirs : {};  // the D-pad is the only way to move
       if (!sameMenu) {  // keep the cursor between trades in the same menu
         menu = { kind: payload.prompt_type, i: 0, amount: 0 };
         if (payload.prompt_type === "INVEST") {

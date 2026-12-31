@@ -13,6 +13,16 @@
   #code { font-size: 56px; font-weight: 800; letter-spacing: 8px; line-height: 1; }
   .label { font-size: 12px; text-transform: uppercase; letter-spacing: 2px; opacity: .6; }
   button { font-size: 20px; padding: 12px; border: 0; border-radius: 8px; background: #fca311; cursor: pointer; font-weight: 700; }
+  /* start menu: room code + map picker, folds away once the game starts */
+  #menu { flex: none; display: flex; flex-direction: column; gap: 10px; overflow: hidden; max-height: 600px;
+          transition: max-height .5s ease, opacity .4s ease, margin .5s ease; }
+  #menu.collapsed { max-height: 0; opacity: 0; margin-bottom: -14px; }
+  #maps { display: flex; flex-direction: column; gap: 6px; }
+  #maps button { text-align: left; font-size: 16px; padding: 10px 12px; background: #1c2541; color: #fff; border: 2px solid transparent; }
+  #maps button.sel { border-color: #fca311; background: #2a3a66; }
+  #maps button small { display: block; opacity: .6; font-weight: 400; font-size: 12px; margin-top: 2px; }
+  #room-tag { font-size: 12px; letter-spacing: 2px; text-transform: uppercase; opacity: .7; }
+  #room-tag b { letter-spacing: 3px; font-size: 14px; opacity: 1; }
   #status { min-height: 1.4em; color: #fca311; font-weight: 600; }
 
   .card { background: #1c2541; border-radius: 10px; padding: 10px 12px; border-left: 8px solid var(--c); transition: transform .2s; }
@@ -49,8 +59,20 @@
   .tile.chance rect.base { fill: #ffc8dd; }
   .tile.arcade rect.base { fill: #b8f2e6; }
   .tile.roll_again rect.base { fill: #caffbf; }
+  .tile.stockbroker rect.base { fill: #d0f4de; }
+  .tile.take_a_break rect.base { fill: #e9d8c4; }
+  .tile.boon rect.base { fill: #fff3b0; }
   .tile text { fill: #000; font-weight: 800; text-anchor: middle; dominant-baseline: central; }
   .tile .badge circle { fill: #0b132b; stroke-width: 5; }
+  .tile.shop.owned .value { display: none; }  /* owned: building + rent only */
+  /* small info card next to the shop someone just landed on */
+  #shopcard { position: fixed; z-index: 3; width: 230px; background: #fff; color: #14213d; border-radius: 12px; padding: 10px 12px;
+              border-left: 8px solid var(--dc); box-shadow: 0 8px 24px #000a; font-size: 13px; pointer-events: none;
+              transition: opacity .25s; }
+  #shopcard.off { opacity: 0; }
+  #shopcard .nm { font-weight: 800; font-size: 16px; }
+  #shopcard .ds { color: var(--dc); font-weight: 700; margin: 2px 0 6px; }
+  #shopcard .r { display: flex; justify-content: space-between; padding: 1px 0; }
   .tile .badge text { fill: #fff; }
   .tile.trail rect.base { fill: #fff3b0; }
   .tile.option rect.base { stroke: #fff; animation: pulse .7s infinite alternate; }
@@ -61,6 +83,11 @@
   .tile.shake .inner { animation: shake .5s; }
   @keyframes shake { 25% { transform: translateX(-8px); } 50% { transform: translateX(8px); } 75% { transform: translateX(-5px); } }
 
+  /* movement arrows: one per D-pad button the walking player can press */
+  .move-arrow { animation: nudge .8s ease-in-out infinite alternate; }
+  @keyframes nudge { from { opacity: .75; } to { opacity: 1; } }
+  .move-arrow .shaft { stroke-linecap: round; }
+  .move-arrow text { fill: #fff; font-weight: 900; text-anchor: middle; dominant-baseline: central; }
   .token { stroke: #000; stroke-width: 4; transition: transform .2s ease-out; }
   .token.active { stroke: #fff; stroke-width: 7; animation: glow 1s infinite alternate; }
   @keyframes glow { to { stroke-width: 12; } }
@@ -125,10 +152,16 @@
 </head>
 <body>
 <div id="side">
-  <div><div class="label">Join at <b id="url"></b></div><div id="code">····</div></div>
+  <div id="menu">
+    <div class="label">Join at <b id="url"></b></div>
+    <div id="code">····</div>
+    <div class="label">Map</div>
+    <div id="maps"></div>
+    <button id="start">Start game</button>
+  </div>
+  <div id="room-tag" class="hidden">Room <b id="code-small"></b></div>
   <div id="players"></div>
   <div id="status"></div>
-  <button id="start">Start game</button>
   <div><div class="label">Stock market</div><div id="ticker"></div></div>
   <button id="mute">🔊 Sound on</button>
 </div>
@@ -137,11 +170,12 @@
 <div id="modal" class="hidden"><div class="mcard"></div></div>
 <div id="overlay"><div id="die"></div><div id="banner"></div></div>
 <div id="toasts"></div>
+<div id="shopcard" class="off"></div>
 <script>
 const $ = id => document.getElementById(id);
 const NS = "http://www.w3.org/2000/svg", S = 1000;  // normalized coords → SVG units
 const SUITS = { spade: "♠", heart: "♥", diamond: "♦", club: "♣" };
-const ICONS = { bank: "BANK", chance: "?", arcade: "★", roll_again: "🎲" };
+const ICONS = { bank: "BANK", chance: "?", arcade: "★", roll_again: "🎲", stockbroker: "📈", take_a_break: "☕", boon: "✨" };
 const REEL = { seven: "7️⃣", coin: "🪙", star: "⭐", chart: "📈" };
 const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
 $("url").textContent = location.host + "/play";
@@ -151,6 +185,7 @@ const sendEvt = (event, payload = {}) => ws.send(JSON.stringify({ event, payload
 ws.onopen = () => sendEvt("CREATE_ROOM");
 ws.onclose = () => toast("Disconnected from server. Reload to start a new room.");
 $("start").onclick = () => { audio(); sendEvt("START_GAME"); };  // the click also unlocks browser audio
+$("maps").onclick = e => { const b = e.target.closest("[data-board]"); if (b) sendEvt("SELECT_BOARD", { board_id: b.dataset.board }); };
 
 const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 // "123G" -> 123 + a gold coin. Run on already-escaped HTML.
@@ -158,6 +193,7 @@ const coinify = html => String(html).replace(/(\d)G(?![A-Za-z])/g, '$1<i class="
 
 const ZOOM_TILES = 8;  // how many tiles across the follow camera shows (before the tilt)
 let fullView, view, camAnim, spacing = 0;
+let builtBoardId = null;
 let tileSize = 0, state = null, prevPrices = {}, priceMoves = {}, overlayTimer, pendingFx = [], slotsUntil = 0, lastPos = {};
 
 // --- sound: synthesized with WebAudio, no asset files ---
@@ -231,7 +267,8 @@ function buildBoard(board) {
       <rect class="side" x="${-h}" y="${-h + tileSize * .14}" width="${tileSize}" height="${tileSize}" rx="${h / 4}"
         fill="color-mix(in srgb, ${color || "#8d99ae"} 55%, #000)"/>
       <rect class="base" x="${-h}" y="${-h}" width="${tileSize}" height="${tileSize}" rx="${h / 4}" ${color ? `style="stroke:${color}"` : ""}/>
-      <text class="value" font-size="${tileSize * (t.type === "bank" ? .22 : .32)}">${esc(label)}</text>
+      ${t.type === "bank" ? bankArt(h) : `<text class="value" font-size="${tileSize * .32}">${esc(label)}</text>`}
+      ${shop ? `<g class="bldg"></g>` : ""}
       <text class="toll" y="${tileSize * .3}" font-size="${tileSize * .16}"></text>
       <g class="badge" display="none" transform="translate(${-h} ${-h})">
         <circle r="${h * .38}"/><text font-size="${h * .42}"></text></g>
@@ -239,17 +276,55 @@ function buildBoard(board) {
   }
   const maxX = Math.max(...tiles.map(t => t.x)) * S, maxY = Math.max(...tiles.map(t => t.y)) * S;
   fullView = { x: -tileSize, y: -tileSize, w: maxX + 2 * tileSize, h: maxY + 2 * tileSize };
-  $("board").innerHTML = edges + cells + `<g id="tokens"></g><g id="fx"></g>`;
+  $("board").innerHTML = edges + cells + `<g id="arrows"></g><g id="tokens"></g><g id="fx"></g>`;
   setView(fullView);
   buildMinimap(board, edges);
+}
+
+const STAND_UP = 1.4;  // ≈ 1 / cos(45°): undoes the tilt's squash for upright art
+// Small classical bank: pediment, four columns, steps, and a BANK sign.
+function bankArt(h) {
+  const k = h / 50, st = `stroke="#14213d" stroke-width="${2.2 * k}" stroke-linejoin="round"`;
+  const cols = [-24, -10, 4, 18].map(x => `<rect x="${x * k}" y="${-12 * k}" width="${6 * k}" height="${28 * k}" fill="#fff8e7" ${st}/>`).join("");
+  return `<g class="bank-art" transform="translate(0 ${22 * k}) scale(1 ${STAND_UP}) translate(0 ${-22 * k})">
+    <polygon points="${-38 * k},${-16 * k} 0,${-40 * k} ${38 * k},${-16 * k}" fill="#ffe27a" ${st}/>
+    <circle cy="${-24 * k}" r="${6 * k}" fill="#f4b400" ${st}/>
+    <rect x="${-34 * k}" y="${-18 * k}" width="${68 * k}" height="${7 * k}" fill="#fff8e7" ${st}/>
+    ${cols}
+    <rect x="${-38 * k}" y="${15 * k}" width="${76 * k}" height="${7 * k}" fill="#fff8e7" ${st}/>
+    <text y="${36 * k}" font-size="${14 * k}" fill="#14213d" font-weight="900">BANK</text></g>`;
+}
+
+// Owned shop: a little building in the owner's colors; taller the more its value has grown.
+function buildingArt(h, color, floors) {
+  const k = h / 50, w = 46 * k, fh = 12 * k, bottom = 6 * k, top = bottom - floors * fh;
+  const st = `stroke="#14213d" stroke-width="${2.2 * k}" stroke-linejoin="round"`;
+  let windows = "";
+  for (let f = 0; f < floors; f++) for (const x of [-14, 6]) {
+    if (f === 0 && x === 6) continue;  // the door takes this spot on the ground floor
+    windows += `<rect x="${x * k}" y="${bottom - (f + 1) * fh + 3 * k}" width="${8 * k}" height="${6 * k}" fill="${color}" ${st}/>`;
+  }
+  // stretched upward from its base to offset the board's tilt, so it reads as standing up off the tile
+  return `<g transform="translate(0 ${bottom}) scale(1 ${STAND_UP}) translate(0 ${-bottom})">
+    <polygon points="${-w / 2 - 4 * k},${top} 0,${top - 14 * k} ${w / 2 + 4 * k},${top}" fill="color-mix(in srgb, ${color} 55%, #000)" ${st}/>
+    <rect x="${-w / 2}" y="${top}" width="${w}" height="${bottom - top}" fill="#fff8e7" ${st}/>${windows}
+    <rect x="${6 * k}" y="${bottom - 10 * k}" width="${8 * k}" height="${10 * k}" fill="#14213d"/></g>`;
 }
 
 function renderShops(s) {
   for (const shop of Object.values(s.board.shops)) {
     const g = $("tile-" + tileOfShop(shop.id)), owner = player(shop.owner_id);
+    g.classList.toggle("owned", !!owner);
     g.querySelector("rect.base").style.fill = owner ? owner.color : "";
-    g.querySelector(".value").textContent = shop.current_value;
-    g.querySelector(".toll").textContent = owner ? `toll ${s.tolls[shop.id]}` : "";
+    g.querySelector(".value").textContent = shop.current_value;  // the price, shown only while for sale
+    const growth = shop.current_value / shop.base_value, floors = growth < 1.3 ? 1 : growth < 2 ? 2 : 3;
+    const key = owner ? `${owner.id}:${floors}` : "";
+    const bldg = g.querySelector(".bldg");
+    if (bldg.dataset.key !== key) { bldg.dataset.key = key; bldg.innerHTML = owner ? buildingArt(tileSize / 2, owner.color, floors) : ""; }
+    const toll = g.querySelector(".toll");
+    toll.textContent = owner ? s.tolls[shop.id] : "";  // rent once bought
+    toll.setAttribute("font-size", tileSize * .24);
+    toll.setAttribute("y", tileSize * .3);
     const badge = g.querySelector(".badge");
     badge.setAttribute("display", owner ? "" : "none");
     if (owner) {
@@ -279,6 +354,31 @@ function placeTokens(s) {
     c.style.opacity = p.connected ? 1 : .35;
     c.classList.toggle("active", p.id === s.turn_player_id && s.phase !== "game_over");
   });
+}
+
+// Arrows along each road the walking player can take, labelled with the D-pad button that takes it
+// (the server decides the mapping, so they always match the phone). The step back is light blue.
+const PAD_GLYPHS = { up: "▲", right: "▶", down: "▼", left: "◀" };
+function drawArrows(s) {
+  const layer = $("arrows"), p = player(s.turn_player_id);
+  if (s.phase !== "moving" || !p) return layer.innerHTML = "";
+  const here = s.board.tiles[p.position_tile_id], back = s.path.length > 1 ? s.path[s.path.length - 2] : null;
+  const h = tileSize / 2, x0 = here.x * S, y0 = here.y * S;
+  layer.innerHTML = Object.entries(s.move_dirs).map(([button, id]) => {
+    const t = s.board.tiles[id], dx = t.x * S - x0, dy = t.y * S - y0, len = Math.hypot(dx, dy), ux = dx / len, uy = dy / len;
+    const isBack = id === back && !s.options.includes(id);
+    const color = isBack ? "#8ecae6" : "#fca311";
+    const start = h * 0.75, tip = Math.max(start + h * 0.9, len - h * 0.35);  // from our tile's edge into the next one
+    const head = h * 0.55, wing = h * 0.42, bx = x0 + ux * (tip - head), by = y0 + uy * (tip - head);
+    const mid = (start + tip - head) / 2, mx = x0 + ux * mid, my = y0 + uy * mid;
+    return `<g class="move-arrow">
+      <line class="shaft" x1="${x0 + ux * start}" y1="${y0 + uy * start}" x2="${bx}" y2="${by}" stroke="#14213d" stroke-width="${h * 0.42}"/>
+      <line class="shaft" x1="${x0 + ux * start}" y1="${y0 + uy * start}" x2="${bx}" y2="${by}" stroke="${color}" stroke-width="${h * 0.26}"/>
+      <polygon points="${x0 + ux * tip},${y0 + uy * tip} ${bx - uy * wing},${by + ux * wing} ${bx + uy * wing},${by - ux * wing}"
+        fill="${color}" stroke="#14213d" stroke-width="${h * 0.07}" stroke-linejoin="round"/>
+      <circle cx="${mx}" cy="${my}" r="${h * 0.3}" fill="#14213d" stroke="${color}" stroke-width="${h * 0.07}"/>
+      <text x="${mx}" y="${my}" font-size="${h * 0.32}">${PAD_GLYPHS[button]}</text></g>`;
+  }).join("");
 }
 
 // --- effects ---
@@ -401,6 +501,7 @@ const EFFECTS = {
   SUIT_GAINED: ({ suit, tile_id }) => { sfx("suit"); floatText(tile_id, SUITS[suit], "#ffd166", .6); },
   LEVEL_UP: () => sfx("level"),  // the breakdown shows in the Bank popup
   STOCK_TRADED: () => sfx("stock"),
+  LANDED: ({ shop_id }) => showShopCard(shop_id),
   VENTURE_PICKED: ({ player_id, bonus }) => {
     sfx("venture");
     if (bonus) floatText(player(player_id).position_tile_id, `+${bonus}G`, "#ffd166", .4);
@@ -423,8 +524,13 @@ const EFFECTS = {
 // --- sidebar ---
 
 function renderSide(s) {
-  $("code").textContent = s.room_code;
-  $("start").style.display = s.phase === "lobby" ? "" : "none";
+  $("code").textContent = $("code-small").textContent = s.room_code;
+  const lobby = s.phase === "lobby";
+  $("menu").classList.toggle("collapsed", !lobby);
+  $("room-tag").classList.toggle("hidden", lobby);
+  if (lobby) $("maps").innerHTML = Object.entries(s.boards).map(([id, name]) =>
+    `<button data-board="${esc(id)}" class="${id === s.board_id ? "sel" : ""}">${esc(name)}
+      <small>${id === s.board_id ? `${Object.keys(s.board.tiles).length} squares · ${Object.keys(s.board.districts).length} districts` : "Tap to preview"}</small></button>`).join("");
   $("players").innerHTML = coinify(s.players.map(p => {
     const stocks = Object.entries(p.stocks).reduce((sum, [d, q]) => sum + q * s.board.districts[d].stock_price, 0);
     const pct = Math.min(100, p.net_worth / s.target_worth * 100);
@@ -466,11 +572,16 @@ function renderSide(s) {
 function setView(v) {
   view = v;
   $("board").setAttribute("viewBox", `${v.x} ${v.y} ${v.w} ${v.h}`);
+  if (card) renderShopCard();  // keep the info card pinned to its tile while the camera pans
 }
 
 function cameraTarget(s) {
   const p = player(s.turn_player_id);
-  if (!p || s.phase === "game_over") return fullView;
+  if (!p || s.phase === "game_over") {
+    // whole board: pad the view since the tilted svg is drawn larger than the stage
+    const k = 1.75, v = fullView;
+    return { x: v.x - v.w * (k - 1) / 2, y: v.y - v.h * (k - 1) / 2, w: v.w * k, h: v.h * k };
+  }
   const t = s.board.tiles[p.position_tile_id], el = $("board");
   const w = spacing * ZOOM_TILES, h = w * (el.clientHeight / el.clientWidth || .7);
   // always centered on the player: on the tilted board, space past the edge just reads as the table's end
@@ -493,7 +604,8 @@ addEventListener("resize", () => state && fullView && moveCamera(cameraTarget(st
 
 // --- minimap: board overview with ownership colors and special-square symbols ---
 
-const MM_SYMBOLS = { ...SUITS, bank: "🏦", chance: "?", arcade: "★", roll_again: "🎲", warp: "↯" };
+const MM_SYMBOLS = { ...SUITS, bank: "🏦", chance: "?", arcade: "★", roll_again: "🎲", warp: "↯",
+                     stockbroker: "📈", take_a_break: "☕", boon: "✨" };
 function buildMinimap(board, edges) {
   const z = spacing * .7, h = z / 2;
   const tiles = Object.values(board.tiles).map(t => {
@@ -517,18 +629,52 @@ function renderMinimap(s) {
   }
 }
 
+// --- shop info card: pops up next to a shop when someone lands on it ---
+
+let card = null;  // { shopId, until }
+function showShopCard(shopId) {
+  card = { shopId, until: Date.now() + 6000 };
+  renderShopCard();
+  setTimeout(renderShopCard, 6050);
+}
+
+function renderShopCard() {
+  const el = $("shopcard");
+  if (!card || Date.now() > card.until || !state) return el.classList.add("off");
+  const shop = state.board.shops[card.shopId], d = state.board.districts[shop.district_id], owner = player(shop.owner_id);
+  const tile = $("tile-" + tileOfShop(shop.id)).getBoundingClientRect();
+  const mine = owner ? d.shop_ids.filter(id => state.board.shops[id].owner_id === owner.id).length : 0;
+  const r = (l, v) => `<div class="r"><span>${l}</span><b>${v}</b></div>`;
+  el.style.setProperty("--dc", d.color);
+  el.innerHTML = coinify(`<div class="nm">${esc(shop.name)}</div>
+    <div class="ds">■ ${esc(d.name)} · ${owner ? `${esc(owner.name)} owns ${mine}/${d.shop_ids.length}` : "for sale"}</div>
+    ${owner ? r("Rent", state.tolls[shop.id] + "G") + r("Value", shop.current_value + "G") + r("Max value", state.max_values[shop.id] + "G")
+            : r("Price", shop.current_value + "G") + r("Rent if bought", Math.floor(shop.current_value * .2) + "G")}
+    ${r("Stock price", d.stock_price + "G")}`);
+  const w = el.offsetWidth, hgt = el.offsetHeight;
+  el.style.left = Math.min(innerWidth - w - 10, tile.right + 12) + "px";
+  el.style.top = Math.max(10, Math.min(innerHeight - hgt - 10, tile.top + tile.height / 2 - hgt / 2)) + "px";
+  el.classList.remove("off");
+}
+
 function render(s) {
   state = s;
-  if (!tileSize) buildBoard(s.board);
+  if (s.board_id !== builtBoardId) {  // first sync, or the host picked another map in the lobby
+    buildBoard(s.board);
+    builtBoardId = s.board_id;
+    lastPos = {}; prevPrices = {}; priceMoves = {};
+  }
   renderSide(s);
   document.querySelectorAll(".tile.option, .tile.trail").forEach(el => el.classList.remove("option", "trail"));
   for (const id of s.path.slice(0, -1)) $("tile-" + id).classList.add("trail");
   for (const id of s.options) $("tile-" + id).classList.add("option");
   renderShops(s);
+  drawArrows(s);
   placeTokens(s);
   renderModal(s);
   renderMinimap(s);
   moveCamera(cameraTarget(s));
+  renderShopCard();
 }
 
 const mrow = (l, r, cls = "") => `<div class="${cls}"><span>${l}</span><b>${r}</b></div>`;

@@ -1,11 +1,11 @@
 {
   "name": "Lantern Bay",
   "districts": [
-    {"id": "d_red", "name": "Lantern Row", "color": "#e63946"},
-    {"id": "d_blue", "name": "Tidewater", "color": "#3a86ff"},
-    {"id": "d_green", "name": "Ironworks", "color": "#2a9d8f"},
-    {"id": "d_yellow", "name": "Market Square", "color": "#f4a261"},
-    {"id": "d_purple", "name": "Clocktower", "color": "#9b5de5"}
+    {"id": "d_red", "name": "District A", "color": "#e63946"},
+    {"id": "d_blue", "name": "District B", "color": "#3a86ff"},
+    {"id": "d_green", "name": "District C", "color": "#2a9d8f"},
+    {"id": "d_yellow", "name": "District D", "color": "#f4a261"},
+    {"id": "d_purple", "name": "District E", "color": "#9b5de5"}
   ],
   "tiles": [
     {"id": "t01", "x": 0, "y": 0, "type": "chance"},

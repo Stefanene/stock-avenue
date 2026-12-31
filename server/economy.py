@@ -8,6 +8,7 @@ MAX_SHARES_PER_TRADE = 99
 DRIFT_TRADE_SIZE = 10        # trading this many shares at once moves the price by 1
 DEBT_SALE_RATE = 0.75        # the Bank pays 75% of a shop's value when you sell to cover debt
 BASE_SALARY = 250
+BOON_RATE = 0.20             # Boon square: commission on every rent payment until your next turn
 MAX_WILD_SUITS = 9
 ALL_SUITS = {"spade", "heart", "diamond", "club"}
 

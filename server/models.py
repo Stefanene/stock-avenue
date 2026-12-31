@@ -11,7 +11,10 @@ class TileType(str, Enum):
     CHANCE = "chance"
     ARCADE = "arcade"
     WARP = "warp"
-    ROLL_AGAIN = "roll_again"  # landing here gives the same player another roll
+    ROLL_AGAIN = "roll_again"      # landing here gives the same player another roll
+    STOCKBROKER = "stockbroker"    # landing here opens the stock market (buying allowed)
+    TAKE_A_BREAK = "take_a_break"  # landing here closes your shops (no rent) until your next turn
+    BOON = "boon"                  # landing here earns you 20% of all rent others pay until your next turn
 
 
 class Tile(BaseModel):
@@ -80,3 +83,5 @@ class Player(BaseModel):
     stocks: dict[str, int] = {}    # district_id -> shares
     wild_suits: int = 0            # stand in for any missing suit at the Bank
     bankrupt: bool = False
+    on_break: bool = False         # Take-a-Break: shops closed until this player's next turn
+    boon: bool = False             # Boon: earning a cut of everyone's rent until this player's next turn

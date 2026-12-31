@@ -1,11 +1,12 @@
 import itertools
 import json
+import math
 import random
 import uuid
 from pathlib import Path
 
-from server.economy import (ALL_SUITS, BASE_SALARY, DEBT_SALE_RATE, DRIFT_TRADE_SIZE, MAX_CASH, MAX_SHARES_PER_TRADE,
-                            MAX_WILD_SUITS, dividend, invest_room, net_worth, refresh_stock_prices, salary,
+from server.economy import (ALL_SUITS, BASE_SALARY, BOON_RATE, DEBT_SALE_RATE, DRIFT_TRADE_SIZE, MAX_CASH, MAX_SHARES_PER_TRADE,
+                            MAX_WILD_SUITS, dividend, invest_room, max_value, net_worth, refresh_stock_prices, salary,
                             stock_value, toll)
 from server.ventures import DECK, GRID_SIZE, line_bonus
 from server.models import Board, District, Phase, Player, Shop, Tile, TileType
@@ -13,6 +14,7 @@ from server.models import Board, District, Phase, Player, Shop, Tile, TileType
 BOARDS = Path(__file__).parent.parent / "boards"
 MAX_PLAYERS = 4
 MAX_ROLL = 6
+DPAD = {"right": 0.0, "down": math.pi / 2, "left": math.pi, "up": -math.pi / 2}  # screen angles (y grows down)
 COLORS = ["#ff3d8b", "#00c2ff", "#a3e635", "#ffb703"]  # chosen to stand apart from the district colors
 DEFAULT_TARGET = 10000
 MIN_TARGET, MAX_TARGET = 6000, 999_000
@@ -24,6 +26,11 @@ REEL_SYMBOLS = ["seven", "coin", "star", "chart"]
 
 class GameError(Exception):
     """A rejected action; the message is shown to the player."""
+
+
+def list_boards() -> dict[str, str]:
+    """board_id -> display name, for every boards/*.json."""
+    return {f.stem: json.loads(f.read_text())["name"] for f in sorted(BOARDS.glob("*.json"))}
 
 
 def load_board(board_id: str) -> Board:
@@ -60,6 +67,8 @@ def load_board(board_id: str) -> Board:
     }
     if sum(t.type == TileType.BANK for t in tiles.values()) != 1:
         raise ValueError(f"{board_id}: board needs exactly one bank")
+    if crowded := [t.id for t in tiles.values() if len(t.neighbors) > len(DPAD)]:
+        raise ValueError(f"{board_id}: more roads than D-pad directions at {crowded}")
     if lonely := [t.id for t in tiles.values() if not t.neighbors]:
         raise ValueError(f"{board_id}: tiles not on any path: {lonely}")
     if stray := {s.district_id for s in shops.values()} - districts.keys():
@@ -142,6 +151,15 @@ class Game:
         self.players[p.id] = p
         return p
 
+    def set_board(self, board: Board) -> None:
+        """Swap the map while still in the lobby; everyone moves to the new Bank."""
+        if self.phase != Phase.LOBBY:
+            raise GameError("Game already started")
+        self.board = board
+        self.start_tile = next(t.id for t in board.tiles.values() if t.type == TileType.BANK)
+        for p in self.players.values():
+            p.position_tile_id, p.previous_tile_id = self.start_tile, None
+
     def start(self, target_worth: int | None = None) -> None:
         if self.phase != Phase.LOBBY:
             raise GameError("Game already started")
@@ -220,6 +238,30 @@ class Game:
     def back_tile(self) -> str | None:
         return self.path[-2] if len(self.path) > 1 else None
 
+    def move_dirs(self) -> dict[str, str]:
+        """D-pad button -> square, for every move from here (forward options plus the step back).
+        Tries every way of giving the roads distinct buttons and keeps the one that (1) preserves the roads'
+        clockwise order around the square, so the buttons go round in the same order as the roads, then
+        (2) has the smallest worst-case angle between a road and its button, then (3) the smallest total.
+        Boards have at most 4 roads per square, so there are at most 24 candidates."""
+        here = self.board.tiles[self.active.position_tile_id]
+        ways = list(dict.fromkeys(self.options() + ([self.back_tile()] if self.back_tile() else [])))
+        angle = {t: math.atan2(self.board.tiles[t].y - here.y, self.board.tiles[t].x - here.x) for t in ways}
+        ways.sort(key=lambda t: angle[t])  # clockwise on screen (y grows down)
+        buttons = ["up", "right", "down", "left"]  # also clockwise
+
+        def off(t, b):
+            return abs((angle[t] - DPAD[b] + math.pi) % (2 * math.pi) - math.pi)
+
+        def keeps_order(pick):
+            idx = [buttons.index(b) for b in pick]
+            return len(idx) < 3 or sum((idx[(i + 1) % len(idx)] - idx[i]) % 4 for i in range(len(idx))) == 4
+
+        best = min((p for p in itertools.permutations(buttons, len(ways))),
+                   key=lambda p: (not keeps_order(p), max(off(t, b) for t, b in zip(ways, p)),
+                                  sum(off(t, b) for t, b in zip(ways, p)), p))
+        return dict(zip(best, ways))
+
     # --- the Bank: promotion, win check, stock market ---
 
     def _arrive_at_bank(self) -> None:
@@ -286,6 +328,8 @@ class Game:
         self._require(Phase.CONFIRM_LANDING, player_id)
         self.path, self.gains = [], []
         p, tile, shop = self.active, self.landed_tile(), self.landed_shop()
+        if shop:
+            self.events.append(("LANDED", {"player_id": p.id, "shop_id": shop.id}))  # TV shows the shop's info card
         if tile.type == TileType.ROLL_AGAIN:
             self.say(f"{p.name} gets to roll again!")
             self.phase = Phase.AWAITING_ROLL
@@ -294,6 +338,17 @@ class Game:
         elif tile.type == TileType.ARCADE:
             self.arcade_result = None
             self.phase = Phase.ARCADE
+        elif tile.type == TileType.STOCKBROKER:
+            self.trade_at_bank, self.steps_left = True, 0  # buying allowed; closing the market ends the turn
+            self.phase = Phase.TRADE_STOCKS
+        elif tile.type == TileType.TAKE_A_BREAK:
+            p.on_break = True
+            self.say(f"{p.name} takes a break: their shops charge no rent until their next turn")
+            self._finish_turn()
+        elif tile.type == TileType.BOON:
+            p.boon = True
+            self.say(f"Boon! {p.name} earns {int(BOON_RATE * 100)}% of all rent paid until their next turn")
+            self._finish_turn()
         elif shop is None:
             self.say(f"{p.name} landed on {tile.type.value.replace('_', ' ')}")
             self._finish_turn()
@@ -316,8 +371,15 @@ class Game:
             else:
                 self._finish_turn()
 
+    def rent(self, shop: Shop) -> int:
+        """Current rent, counting Take-a-Break (closed shops charge nothing)."""
+        return 0 if self.players[shop.owner_id].on_break else toll(self.board, shop)
+
     def _pay_rent(self, p: Player, shop: Shop) -> None:
-        owner, fee = self.players[shop.owner_id], toll(self.board, shop)
+        owner, fee = self.players[shop.owner_id], self.rent(shop)
+        if not fee:
+            self.say(f"{shop.name} is closed while {owner.name} takes a break: no rent")
+            return
         self.take(p, fee)
         self.give(owner, fee)
         self.events.append(("TOLL_PAID", {"shop_id": shop.id, "amount": fee, "payer_id": p.id, "owner_id": owner.id}))
@@ -326,6 +388,10 @@ class Game:
             if (shares := holder.stocks.get(shop.district_id, 0)) and (div := dividend(fee, shares)):
                 self.give(holder, div)
                 self.say(f"{holder.name} earned a {div}G dividend")
+        for q in self.players.values():
+            if q.boon and q.id != p.id and (cut := int(fee * BOON_RATE)):
+                self.give(q, cut)  # the Bank pays the commission
+                self.say(f"{q.name}'s Boon: +{cut}G")
 
     def buy_shop(self, player_id: str) -> None:
         self._require(Phase.BUY_SHOP, player_id)
@@ -514,6 +580,7 @@ class Game:
     def _end_turn(self) -> None:
         self.phase = Phase.AWAITING_ROLL
         self.turn = (self.turn + 1) % len(self.players)
+        self.active.on_break = self.active.boon = False  # both last "until the start of your next turn"
 
     def _require(self, phase: Phase, player_id: str) -> None:
         if self.active is None or self.active.id != player_id:
@@ -530,7 +597,7 @@ class Game:
                 return {"prompt_type": "ROLL", "can_sell": any(self.active.stocks.values())}
             case Phase.MOVING:
                 return {"prompt_type": "MOVE", "options": self.options(), "back": self.back_tile(),
-                        "steps_left": self.steps_left}
+                        "dirs": self.move_dirs(), "steps_left": self.steps_left}
             case Phase.CONFIRM_LANDING:
                 return {"prompt_type": "CONFIRM_LANDING", "tile_id": self.active.position_tile_id}
             case Phase.BUY_SHOP:
@@ -560,12 +627,14 @@ class Game:
             "turn_player_id": self.active.id if self.active else None,
             "steps_left": self.steps_left,
             "options": self.options() if self.phase == Phase.MOVING else [],
+            "move_dirs": self.move_dirs() if self.phase == Phase.MOVING else {},  # TV draws these as arrows
             "path": self.path,
             "prompt": self.prompt() if self.active else None,
             "venture_grid": self.venture_grid,
             "target_worth": self.target_worth,
             "winner_id": self.winner_id,
             "players": [{**p.model_dump(), "net_worth": net_worth(self.board, p)} for p in self.players.values()],
-            "tolls": {s.id: toll(self.board, s) for s in self.board.shops.values() if s.owner_id},
+            "tolls": {s.id: self.rent(s) for s in self.board.shops.values() if s.owner_id},
+            "max_values": {s.id: max_value(self.board, s) for s in self.board.shops.values() if s.owner_id},
             "board": self.board.model_dump(),
         }

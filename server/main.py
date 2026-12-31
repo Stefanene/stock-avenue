@@ -51,6 +51,11 @@ async def handle(ws: WebSocket, room: Room | None, pid: str | None, event: str, 
         room = create_room()
         room.host = ws
         await room.sync()
+    elif event == "SELECT_BOARD":
+        if not room or room.host is not ws:
+            raise GameError("Only the host can pick the map")
+        room.select_board(payload.get("board_id"))
+        await room.sync()
     elif event == "START_GAME":
         if not room or room.host is not ws:
             raise GameError("Only the host can start")
